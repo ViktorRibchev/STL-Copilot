@@ -132,7 +132,7 @@ function shell() {
   side.addEventListener('click', e => { if (e.target.closest('a')) document.body.classList.remove('side-open'); });
   main = h('main', { id: 'main', tabIndex: -1 }); kpis = h('div', { class: 'kpis', role: 'group', 'aria-label': t('filter') }); scanLine = h('div', { class: 'scanline', hidden: true });
   app.replaceChildren(h('header', { class: 'bar' }, iconBtn('tree', t('libraries'), () => document.body.classList.toggle('side-open'), 'only-narrow'),
-    h('a', { class: 'brand', href: '#/' }, h('img', { src: 'logo.svg', alt: '', width: 32, height: 32 }), h('span', { class: 'wide' }, 'STL-Copilot')),
+    h('a', { class: 'brand', href: '#/' }, h('img', { src: 'logo-klein.svg', alt: '', width: 32, height: 32 }), h('span', { class: 'wide' }, 'STL-Copilot')),
     h('div', { class: 'search' }, icon('search'), q),
     h('a', { class: 'btn ghost wide', href: '#/spenden' }, icon('heart'), t('support')),
     me.can_write && iconBtn('refresh', t('scan'), guard(async () => { await api('/scan', { method: 'POST' }); setTimeout(() => watchScan(true), 300); })),
