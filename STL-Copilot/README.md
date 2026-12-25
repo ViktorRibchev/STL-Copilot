@@ -4,7 +4,7 @@
 
 **Deine 3D-Druck-Sammlung im Browser.** STL-Copilot zeigt die Ordner auf deinem NAS oder Server als Projekte: mit drehbaren 3D-Vorschauen, Beschreibungen, Suche, Download und direktem Öffnen im Slicer.
 
-Version 1.5.1 · Entwickelt von [ossilampe](https://github.com/ossilampe) · Läuft in einem einzigen Docker-Container
+Version 1.5.2 · Entwickelt von [ossilampe](https://github.com/ossilampe) · Läuft in einem einzigen Docker-Container
 
 ![Projekte mit 3D-Vorschau](bilder/projekte-dunkel.png)
 
@@ -31,6 +31,7 @@ Alle Modelle in der Übersicht drehen sich, wenn du mit der Maus darüberfährst
 - **Ordner bleiben Ordner:** Deine Ordnerstruktur ist die Projektstruktur. Du musst nichts importieren oder umsortieren.
 - **Mehrere Bibliotheken:** Binde beliebig viele Verzeichnisse ein, auf Wunsch schreibgeschützt.
 - **3D sofort sichtbar:** STL, 3MF, OBJ, STEP und GLB erscheinen als drehbare Modelle, G-Code als Druckbahnen.
+- **Druckangaben:** Druckzeit, Gewicht, Filamente mit Farbe und Einstellungen aus 3MF und G-Code.
 - **Beschreibungen:** Eine md-Datei im Ordner wird angezeigt und lässt sich direkt im Browser bearbeiten.
 - **Slicer:** Mit einem Klick am PC in Bambu Studio oder OrcaSlicer öffnen.
 - **Download:** Einzelne Dateien oder ganze Ordner als ZIP.
@@ -81,6 +82,28 @@ In der großen Ansicht siehst du Maße, Volumen und Bauplatte. Mit den Pfeiltast
 
 > [!NOTE]
 > Die Slicer-Knöpfe gibt es nur am PC, denn Bambu Studio und OrcaSlicer laufen nicht auf dem Handy. Bei OrcaSlicer muss in dessen Einstellungen die Verknüpfung für `orcaslicer://`-Links eingeschaltet sein.
+
+### Druckzeit, Gewicht und Filament
+
+STL-Copilot liest die Druckangaben aus 3MF- und G-Code-Dateien. Das Wichtigste steht schon auf der Kachel:
+
+![Kacheln mit Druckzeit, Gewicht und Filamentfarben](bilder/druck-kacheln.png)
+
+Beim Anklicken kommen alle Einzelheiten dazu: Menge je Filament, Platten mit Bild und Teilen, Schichthöhe, Füllung, Wände, Düse und Drucker.
+
+| Geslicte Datei | Projektdatei |
+|:---:|:---:|
+| ![Druckangaben einer geslicten Datei](bilder/druck-geslict.png) | ![Druckangaben einer Projektdatei](bilder/druck-projekt.png) |
+
+| Datei | Filament, Farben, Einstellungen | Druckzeit und Mengen |
+|---|:---:|:---:|
+| Geslicte Datei `.gcode.3mf` | ja | ja |
+| G-Code aus Bambu Studio, OrcaSlicer, PrusaSlicer | ja | ja |
+| G-Code aus Cura | teilweise | Zeit und Länge |
+| Projektdatei `.3mf` aus Bambu Studio oder OrcaSlicer | ja | nein |
+
+> [!NOTE]
+> Projektdateien enthalten keine Druckzeit und keine Gramm, weil diese erst beim Slicen entstehen. Exportiere die Platte in Bambu Studio als geslicte Datei, wenn du sie sehen möchtest.
 
 ### Drei Ansichten
 
@@ -152,7 +175,7 @@ Passe `user` und die Ordner unter `volumes` an:
 services:
   stl-copilot:
     build: .
-    image: stl-copilot:1.5.1
+    image: stl-copilot:1.5.2
     container_name: stl-copilot
     restart: unless-stopped
     user: "1000:1000"              # Benutzer- und Gruppennummer aus Schritt 2
@@ -278,6 +301,7 @@ curl -H "Authorization: Bearer sc_DEIN_TOKEN" "http://<adresse-des-servers>:8095
 | `GET /folders`, `GET /folders/{id}` | Bibliotheken, Ordnerinhalt mit Beschreibung |
 | `GET /entries?q=…&ext=.stl&projects=true` | Suche und Filter, seitenweise |
 | `GET /files/{id}/thumb`, `/geometry`, `/raw`, `/download` | Vorschaubild, 3D-Daten, Datei |
+| `GET /files/{id}/print`, `/plates/{n}` | Druckangaben, Bild einer Druckplatte |
 | `PUT /folders/{id}/description` | Beschreibung speichern (Token mit Schreibrecht) |
 | `PUT` und `DELETE /favorites/{id}` | Favoriten |
 

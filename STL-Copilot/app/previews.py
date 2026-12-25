@@ -12,7 +12,7 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 
-from . import db
+from . import db, printinfo
 from .mesh import LOADERS
 
 log = logging.getLogger("stl-copilot.vorschau")
@@ -182,6 +182,7 @@ def prepare(stop):
     """Bereitet nach dem Einlesen fehlende 3D-Vorschauen vor: eine nach der anderen, mit niedriger Priorität."""
     _quiet.on = True
     roots = {r["id"]: r["path"] for r in db.all_("SELECT id,path FROM libraries WHERE status='ok'")}
+    printinfo.prepare(stop, roots)
     done = {f.name for f in cache_dir().iterdir()}
     todo = db.all_("SELECT * FROM entries WHERE kind IN ('mesh','gcode') AND size>0 ORDER BY mtime DESC")
     for e in todo:

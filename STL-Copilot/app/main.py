@@ -23,7 +23,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from markdown_it import MarkdownIt
 from pydantic import BaseModel, Field
 
-from . import NAME, VERSION, auth, db, previews, scanner
+from . import NAME, VERSION, auth, db, previews, printinfo, scanner
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 LIB_ROOT = Path(os.environ.get("LIBRARY_ROOT", "/bibliotheken"))
@@ -373,14 +373,20 @@ def scan_now(user=User):
 # ---------------------------------------------------------------- Bibliothek
 FIELDS = ("e.id,e.parent,e.lib,e.name,e.rel,e.is_dir,e.kind,e.ext,e.size,e.mtime,e.files,e.models,e.project,"
           "substr(e.descr,1,400) AS teaser, c.id AS cover_id, c.kind AS cover_kind, c.ext AS cover_ext, c.mtime AS cover_mtime, "
-          "f.entry_id IS NOT NULL AS favorite")
+          "f.entry_id IS NOT NULL AS favorite, p.short AS print")
 JOINS = ("FROM entries e LEFT JOIN entries c ON c.id=e.cover "
+         "LEFT JOIN print_info p ON p.entry_id=e.id AND p.mtime=e.mtime AND p.size=e.size "
          "LEFT JOIN favorites f ON f.entry_id=e.id AND f.user_id=? ")
 SORTS = {"name": "e.skey", "neu": "e.mtime DESC, e.skey", "groesse": "e.size DESC, e.skey", "typ": "e.ext, e.skey"}
 
 
 def shape(r):
     r["is_dir"], r["project"], r["favorite"] = bool(r["is_dir"]), bool(r["project"]), bool(r["favorite"])
+    if r["print"] is None:
+        # noch nicht ausgewertet: die Oberfläche fragt dann einzeln nach
+        r["print_pending"] = r["ext"] in printinfo.EXTS and r["size"] > 0
+    else:
+        r["print"] = json.loads(r["print"])
     t = re.sub(r"!\[[^\]]*\]\([^)]*\)|<[^>]*>|[#*_`>|]+", " ", r.pop("teaser") or "")
     r["teaser"] = " ".join(re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", t).split())[:180]
     cid, ck, cx, cm = (r.pop("cover_" + k) for k in ("id", "kind", "ext", "mtime"))
@@ -702,6 +708,28 @@ def geometry(eid: int, full: bool = False, v: int = 0, user=User):
         return cached_file(previews.geometry(disk(e), e, full), "application/octet-stream")
     except (previews.NoPreview, previews.TooBig) as err:
         raise HTTPException(415, str(err))
+
+
+@api.get("/files/{eid}/print", tags=["Dateien"])
+def print_info(eid: int, user=User):
+    """Druckangaben aus 3MF und G-Code: Zeit (Sekunden), Gewicht (g), Länge (m), Filamente, Einstellungen, Platten.
+    `sliced` ist falsch bei Projektdateien, dort fehlen Zeit und Mengen."""
+    e = entry(eid, False)
+    info = printinfo.get(disk(e), e)
+    return {"print": info, "short": printinfo.short(info)}
+
+
+@api.get("/files/{eid}/plates/{n}", tags=["Dateien"])
+def plate_image(eid: int, n: int, v: int = 0, user=User):
+    """Bild einer Druckplatte aus einer 3MF-Datei."""
+    e = entry(eid, False)
+    try:
+        png = printinfo.plate_image(disk(e), n) if e["ext"].endswith(".3mf") else None
+    except (OSError, zipfile.BadZipFile):
+        png = None
+    if not png or not png.startswith(b"\x89PNG"):
+        raise HTTPException(404, "nicht_gefunden")
+    return Response(png, media_type="image/png", headers={"Cache-Control": "private, max-age=31536000, immutable"})
 
 
 @api.get("/files/{eid}/text", tags=["Dateien"])

@@ -3,6 +3,7 @@ import os
 import re
 import struct
 import sys
+import threading
 import time
 import zipfile
 from pathlib import Path
@@ -11,7 +12,7 @@ import numpy as np
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from app import auth, db, main, mesh, previews, scanner, verwaltung  # noqa: E402
+from app import auth, db, main, mesh, previews, printinfo, scanner, verwaltung  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 H = {"x-stl-copilot": "1"}
@@ -231,6 +232,89 @@ def test_old_database_is_upgraded(tmp_path, monkeypatch):
     db.init()
     db.init()
     assert db.one("SELECT name,must_change FROM users") == {"name": "Alt", "must_change": 0}
+
+
+SETTINGS = """{"filament_type":["PLA","PETG","PLA"],"filament_colour":["#FF0000","#00ff00FF","kaputt"],
+"filament_settings_id":["Bambu PLA Basic @BBL X1C","Generic PETG","Dritte"],"filament_vendor":["Bambu Lab","Generic","X"],
+"nozzle_temperature":["220","250","210"],"layer_height":"0.2","printer_model":"Bambu Lab X1 Carbon","nozzle_diameter":["0.4"],
+"sparse_infill_density":"15%","sparse_infill_pattern":"grid","wall_loops":"2","enable_support":"1","curr_bed_type":"Cool Plate"}"""
+MODEL_CFG = """<config><object id="2"><metadata key="name" value="Halter"/><metadata key="extruder" value="1"/>
+<part id="1" subtype="normal_part"><metadata key="extruder" value="2"/></part></object>
+<object id="3"><metadata key="name" value="Knopf"/><metadata key="extruder" value="0"/></object>
+<plate><metadata key="plater_id" value="1"/><metadata key="plater_name" value="Oben"/>
+<model_instance><metadata key="object_id" value="2"/></model_instance><model_instance><metadata key="object_id" value="2"/></model_instance></plate>
+<plate><metadata key="plater_id" value="2"/><metadata key="plater_name" value=""/>
+<model_instance><metadata key="object_id" value="3"/></model_instance></plate></config>"""
+SLICE = """<config><header/>%s</config>"""
+PLATE = """<plate><metadata key="index" value="1"/><metadata key="prediction" value="1801"/><metadata key="weight" value="15.48"/>
+<object identify_id="1" name="Halter"/><filament id="2" type="PETG" color="#FFFFFF" used_m="4.87" used_g="15.48"/></plate>"""
+
+
+def project(path, slices="", paint="", gcode=False):
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("3D/3dmodel.model", '<model xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">'
+                   '<metadata name="Application">BambuStudio-02.03</metadata><metadata name="Title">Tür &amp; Tor</metadata>'
+                   f'<triangle v1="0" {paint}/></model>')
+        z.writestr("Metadata/project_settings.config", SETTINGS)
+        z.writestr("Metadata/model_settings.config", MODEL_CFG)
+        z.writestr("Metadata/slice_info.config", SLICE % slices)
+        z.writestr("Metadata/plate_1.png", b"\x89PNG\r\n")
+        if gcode:
+            z.writestr("Metadata/plate_1.gcode", "; HEADER\n; total layer number: 100\n")
+
+
+def test_print_info_3mf(env):
+    c, root, halter = env
+    project(halter / "projekt.3mf", paint='paint_color="0C"')
+    project(halter / "fertig.gcode.3mf", PLATE, gcode=True)
+    (halter / "defekt.3mf").write_bytes(b"PK nix")
+    scanner.scan_all()
+    rows = {e["name"]: e for e in find(c, q="halter")}
+    assert rows["projekt.3mf"]["print"] is None and rows["projekt.3mf"]["print_pending"]
+    assert not rows["Teil 2.stl"]["print_pending"]
+    p = c.get(f"/api/v1/files/{rows['projekt.3mf']['id']}/print").json()["print"]
+    assert not p["sliced"] and p["time"] is None and p["g"] is None and p["title"] == "Tür & Tor"
+    # Teil mit Filament 2, Knopf mit Vorgabe 1, bemalt mit 3
+    assert [f["n"] for f in p["filaments"]] == [1, 2, 3]
+    assert [f["color"] for f in p["filaments"]] == ["#FF0000", "#00FF00", None]
+    assert p["filaments"][0]["name"] == "Bambu PLA Basic" and p["layer"] == .2 and p["support"] is True and p["walls"] == 2
+    assert [(x["name"], x["objects"], x["image"]) for x in p["plates"]] == [
+        ("Oben", [{"name": "Halter", "count": 2}], True), (None, [{"name": "Knopf", "count": 1}], False)]
+    fid = rows["fertig.gcode.3mf"]["id"]
+    s = c.get(f"/api/v1/files/{fid}/print").json()["print"]
+    assert (s["sliced"], s["time"], s["g"], s["m"], s["layers"]) == (True, 1801, 15.48, 4.87, 100)
+    assert [(f["n"], f["type"], f["color"], f["g"]) for f in s["filaments"]] == [(2, "PETG", "#FFFFFF", 15.48)]
+    assert c.get(f"/api/v1/files/{fid}/plates/1").content.startswith(b"\x89PNG")
+    assert c.get(f"/api/v1/files/{fid}/plates/9").status_code == 404
+    assert c.get(f"/api/v1/files/{rows['defekt.3mf']['id']}/print").json()["print"] is None
+    # danach steht die Kurzfassung in der Liste, eine geänderte Datei wird neu gelesen
+    row = next(e for e in find(c, q="fertig"))
+    assert row["print"] == {"sliced": True, "time": 1801, "g": 15.48, "layer": .2, "plates": 1,
+                            "filaments": [{"type": "PETG", "color": "#FFFFFF"}]}
+    project(halter / "fertig.gcode.3mf", PLATE.replace("1801", "60"))
+    os.utime(halter / "fertig.gcode.3mf", (1, 1))
+    scanner.scan_all()
+    assert next(e for e in find(c, q="fertig"))["print_pending"]
+    printinfo.prepare(threading.Event(), {row["lib"]: db.one("SELECT path FROM libraries WHERE id=?", row["lib"])["path"]})
+    assert next(e for e in find(c, q="fertig"))["print"]["time"] == 60
+
+
+def test_paint_and_gcode_info(tmp_path):
+    ps = printinfo.paint_states
+    assert ps("4") == {1} and ps("8") == {2} and ps("0C") == {3} and ps("1C") == {4} and ps("") == set()
+    assert ps("841") == {1, 2}  # einmal geteilt
+    f = tmp_path / "a.gcode"
+    f.write_text("; generated by PrusaSlicer 2.7.1+win64 on 2024-01-01 at 10:00:00 UTC\nG1 X1 E1\n; filament used [mm] = 1234.5, 0.00\n"
+                 "; filament used [g] = 3.7, 0.00\n; estimated printing time (normal mode) = 1d 2h 3m 4s\n; filament_type = PLA;PETG\n"
+                 "; filament_colour = #FF8000;#29B2B2\n; layer_height = 0.15\n; fill_density = 20%\n; perimeters = 3\n; support_material = 0\n")
+    p = printinfo.from_gcode(f)
+    assert (p["time"], p["g"], p["m"], p["layer"], p["walls"], p["support"], p["infill"]) == (93784, 3.7, 1.23, .15, 3, False, "20%")
+    assert [(x["type"], x["color"]) for x in p["filaments"]] == [("PLA", "#FF8000")] and p["app"].startswith("PrusaSlicer 2.7.1")
+    f.write_text(";FLAVOR:Marlin\n;TIME:1234\n;Filament used: 2.5m\n;Layer height: 0.2\n;Generated with Cura_SteamEngine 5.4\n;LAYER_COUNT:99\nG1 X1\n")
+    p = printinfo.from_gcode(f)
+    assert (p["time"], p["m"], p["layer"], p["layers"], p["g"]) == (1234, 2.5, .2, 99, None)
+    f.write_text("G1 X1\nG1 X2 E3\n")
+    assert printinfo.from_gcode(f) is None
 
 
 def test_login_limit(env):

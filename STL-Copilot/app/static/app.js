@@ -28,6 +28,7 @@ const ICONS = {
   image: 'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15.5 9.5h.01', pdf: 'M6 3h8l4 4v14H6zM14 3v4h4M9 13h6M9 16.5h6', text: 'M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 15h6M9 18h3',
   markdown: 'M3 6h18v12H3zM6.5 15V9l2.5 3 2.5-3v6M16 9v6M14 13l2 2 2-2', video: 'M4 5h16v14H4zM10 9l5 3-5 3z', audio: 'M9 18V6l10-2v12M9 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0zM19 16a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0z',
   archive: 'M4 4h16v5H4zM5.5 9v11h13V9M10 13h4', cad: 'M4 20L15 9M12 6l6 6M14 4l6 6M4 20h6', other: 'M6 3h8l4 4v14H6zM14 3v4h4',
+  clock: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 8v4.500l3 1.800',
   star: 'M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9l-5.2 2.8 1-5.9L3.500 9.700l5.900-.8z', search: 'M10.500 4a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM15.500 15.500L20 20',
   download: 'M12 4v11M7.500 10.500L12 15l4.500-4.500M5 19.500h14', close: 'M6 6l12 12M18 6L6 18', left: 'M14.500 5.500L8 12l6.500 6.500', right: 'M9.500 5.500L16 12l-6.500 6.500', down: 'M6 9.500l6 6 6-6',
   menu: 'M4 7h16M4 12h16M4 17h16', tree: 'M5 5h6M5 5v13h6M5 11.500h6M14 5h5M14 11.500h5M14 18h5', edit: 'M4 20l1-4.500L16 4.500l3.500 3.500L8.500 19z', refresh: 'M19 12a7 7 0 1 1-2-5l2 2M19 4v5h-5', heart: 'M12 20S4 15 4 9.300A4.300 4.300 0 0 1 12 7a4.300 4.300 0 0 1 8 2.300C20 15 12 20 12 20z',
@@ -211,6 +212,42 @@ const downloadUrl = e => `/api/v1/${e.is_dir ? 'folders' : 'files'}/${e.id}/down
 const downloadLink = (e, small) => h('a', { class: small ? 'icon-btn' : 'btn', href: downloadUrl(e), download: '', title: e.is_dir ? t('download_zip') : t('download'), 'aria-label': e.is_dir ? t('download_zip') : t('download'), onclick: ev => ev.stopPropagation() }, icon('download'), !small && (e.is_dir ? t('download_zip') : t('download')));
 const quickSlice = e => { const [s] = slicersFor(e); return s && iconBtn('print', t('open_in', SLICERS[s]), ev => { ev.preventDefault(); ev.stopPropagation(); openSlicer(e, s); }); };
 
+const duration = s => { const m = Math.max(1, Math.round(s / 60)), d = Math.floor(m / 1440), hh = Math.floor(m % 1440 / 60), mm = m % 60; return [d && d + ' ' + t('u_d'), hh && hh + ' h', (mm || !(d || hh)) && !d && mm + ' min'].filter(Boolean).join(' '); };
+const grams = g => nf(g, g < 100 ? 1 : 0) + ' g';
+const dot = c => h('i', { class: 'dot' + (c ? '' : ' unknown'), style: c ? { '--c': c } : null });
+// Kurzfassung der Druckangaben für Kacheln und Listen; fehlt sie noch, wird sie einmal nachgeholt
+function printLine(e) {
+  const box = h('p', { class: 'print' });
+  const fill = p => {
+    if (!p) return box.remove();
+    const types = [...new Set(p.filaments.map(f => f.type).filter(Boolean))];
+    box.replaceChildren(...[p.time && h('span', { class: 'strong' }, icon('clock'), duration(p.time)), p.g && h('span', { class: 'strong' }, grams(p.g)),
+      p.filaments.length ? h('span', { class: 'dots' }, p.filaments.slice(0, 8).map(f => dot(f.color)), types.slice(0, 2).join(', ') + (types.length > 2 ? ' …' : '')) : '',
+      !p.sliced && p.layer && h('span', null, nf(p.layer, 2) + ' mm'), p.plates > 1 && h('span', null, t('nplates', p.plates))].filter(Boolean));
+  };
+  if (e.print) fill(e.print);
+  else if (e.print_pending) { box.hidden = true; api(`/files/${e.id}/print`).then(r => { e.print = r.short; e.print_pending = false; box.hidden = false; fill(r.short); }).catch(() => box.remove()); }
+  else return '';
+  return box;
+}
+async function printPanel(e, box, alive) {
+  let p; try { p = (await api(`/files/${e.id}/print`)).print; } catch { return; }
+  if (!p || !alive()) return;
+  const big = [[p.time && duration(p.time), 'print_time'], [p.g && grams(p.g), 'weight'], [p.m && nf(p.m, p.m < 100 ? 1 : 0) + ' m', 'fil_length'], [p.layers && nf(p.layers), 'layers']].filter(x => x[0]);
+  const set = h('dl', { class: 'info two' }), fact = (k, v) => v && set.append(h('div', null, h('dt', null, t(k)), h('dd', null, v)));
+  fact('layer_height', p.layer && nf(p.layer, 2) + ' mm'); fact('infill', p.infill && [p.infill.replace(/%?$/, ' %'), p.pattern].filter(Boolean).join(', '));
+  fact('walls', p.walls && String(p.walls)); fact('supports', p.support == null ? '' : p.support ? t('yes') : t('no'));
+  fact('nozzle', p.nozzle && nf(p.nozzle, 2) + ' mm'); fact('bed', p.bed); fact('printer', p.printer); fact('process', p.process); fact('profile', p.title); fact('designer', p.designer); fact('made_with', p.app);
+  const fil = f => h('li', null, dot(f.color), h('div', null, h('b', null, f.name || f.type || t('filament') + ' ' + f.n), h('small', null, [f.name && f.type, f.temp && nf(f.temp) + ' °C', t('slot', f.n)].filter(Boolean).join(' · '))),
+    (f.g || f.m) && h('div', { class: 'amount' }, f.g && h('b', null, grams(f.g)), f.m && h('small', null, nf(f.m, 1) + ' m')));
+  const plate = x => h('li', null, x.image && h('img', { src: `/api/v1/files/${e.id}/plates/${x.n}?v=${e.mtime}`, alt: '', loading: 'lazy' }), h('div', null, h('b', null, x.name || t('plate', x.n)),
+    (x.time || x.g) && h('span', null, [x.time && duration(x.time), x.g && grams(x.g), x.layers && t('nlayers', nf(x.layers))].filter(Boolean).join(' · ')),
+    x.objects.length > 0 && h('small', null, x.objects.slice(0, 12).map(o => (o.count > 1 ? o.count + ' × ' : '') + o.name).join(', ') + (x.objects.length > 12 ? ' …' : ''))));
+  box.replaceChildren(...[h('h3', null, t('print_info')), big.length > 0 && h('div', { class: 'big' }, big.map(([v, k]) => h('div', null, h('b', null, v), h('span', null, t(k))))),
+    !p.sliced && h('p', { class: 'hint' }, t('not_sliced')), p.filaments.length > 0 && h('h4', null, t(p.filaments.length > 1 ? 'filaments' : 'filament')), p.filaments.length > 0 && h('ul', { class: 'fils' }, p.filaments.map(fil)),
+    p.plates.length > 0 && h('h4', null, t(p.plates.length > 1 ? 'plates' : 'on_plate')), p.plates.length > 0 && h('ul', { class: 'plates' }, p.plates.map(plate)), set.children.length > 0 && h('h4', null, t('print_settings')), set].filter(Boolean));
+}
+
 function entryList(rows, showPath) {
   const files = rows.filter(r => !r.is_dir), v = prefs.view;
   const open = e => ev => { if (!e.is_dir) { ev.preventDefault(); openViewer(files, files.indexOf(e)); } };
@@ -219,14 +256,14 @@ function entryList(rows, showPath) {
   const facts = e => e.is_dir ? (e.models ? t('nmodels', e.models) : t('nfiles', e.files)) : bytes(e.size);
   if (v === 'kacheln') return h('div', { class: 'grid' }, rows.map(e => h('article', { class: 'card' + (e.is_dir ? ' dir' : '') },
     link(e, 'card-link', thumbArea(e), h('div', { class: 'card-text' }, h('h3', { title: e.name }, e.name), where(e) && h('p', { class: 'where' }, where(e)), e.is_dir && e.teaser && h('p', { class: 'teaser' }, e.teaser),
-      h('p', { class: 'facts' }, h('span', { class: 'tag' }, typeName(e)), e.status === 'fehlt' ? h('span', { class: 'bad' }, t('missing')) : facts(e)))),
+      h('p', { class: 'facts' }, h('span', { class: 'tag' }, typeName(e)), e.status === 'fehlt' ? h('span', { class: 'bad' }, t('missing')) : facts(e)), printLine(e))),
     h('div', { class: 'card-tools' }, starBtn(e), quickSlice(e), downloadLink(e, true)))));
   if (v === 'details') return h('div', { class: 'rows' }, rows.map(e => h('article', { class: 'row' }, link(e, 'row-link', thumbArea(e, 'stage mini'),
     h('div', { class: 'row-text' }, h('h3', null, e.name), where(e) && h('p', { class: 'where' }, where(e)), e.teaser && h('p', { class: 'teaser' }, e.teaser),
-      h('p', { class: 'facts' }, h('span', { class: 'tag' }, typeName(e)), e.is_dir ? [h('span', null, t('nmodels', e.models)), h('span', null, t('nfiles', e.files))] : '', h('span', null, bytes(e.size)), h('span', null, date(e.mtime)), h('span', { class: 'dims' })))),
+      h('p', { class: 'facts' }, h('span', { class: 'tag' }, typeName(e)), e.is_dir ? [h('span', null, t('nmodels', e.models)), h('span', null, t('nfiles', e.files))] : '', h('span', null, bytes(e.size)), h('span', null, date(e.mtime)), h('span', { class: 'dims' })), printLine(e))),
   h('div', { class: 'row-tools' }, starBtn(e), quickSlice(e), downloadLink(e, true)))));
   return h('div', { class: 'table-wrap' }, h('table', { class: 'list' }, h('thead', null, h('tr', null, h('th', null, t('name')), h('th', null, t('type')), h('th', { class: 'num' }, t('size')), h('th', { class: 'num' }, t('changed')), h('th', null))),
-    h('tbody', null, rows.map(e => h('tr', null, h('td', null, link(e, 'name', icon(e.is_dir ? 'folder' : e.kind), h('span', null, e.name, where(e) && h('small', null, where(e))))), h('td', null, typeName(e)), h('td', { class: 'num' }, bytes(e.size)), h('td', { class: 'num' }, date(e.mtime)), h('td', { class: 'tools' }, starBtn(e), quickSlice(e), downloadLink(e, true)))))));
+    h('tbody', null, rows.map(e => h('tr', null, h('td', null, link(e, 'name', icon(e.is_dir ? 'folder' : e.kind), h('span', null, e.name, where(e) && h('small', null, where(e)), printLine(e)))), h('td', null, typeName(e)), h('td', { class: 'num' }, bytes(e.size)), h('td', { class: 'num' }, date(e.mtime)), h('td', { class: 'tools' }, starBtn(e), quickSlice(e), downloadLink(e, true)))))));
 }
 function viewBar(redraw, reload) {
   const views = h('div', { class: 'segment', role: 'group', 'aria-label': t('view') }, ['kacheln', 'details', 'liste'].map(v => h('button', { type: 'button', title: t('v_' + v), 'aria-label': t('v_' + v), 'aria-pressed': String(prefs.view === v), onclick: ev => {
@@ -346,14 +383,15 @@ addEventListener('keydown', e => {
 function step(d) { const n = viewer.index + d; if (n >= 0 && n < viewer.files.length) { viewer.index = n; showFile(); } }
 function showFile() {
   const v = viewer, e = v.files[v.index]; v.stage?.dispose(); v.stage = null;
-  const pane = h('div', { class: 'pane' }), tools = h('div', { class: 'pane-tools' }), info = h('dl', { class: 'info' });
+  const pane = h('div', { class: 'pane' }), tools = h('div', { class: 'pane-tools' }), info = h('dl', { class: 'info' }), print = h('section', { class: 'print-info' });
   const fact = (k, val) => info.append(h('dt', null, t(k)), h('dd', null, val));
   fact('type', typeName(e)); fact('size', bytes(e.size)); fact('changed', dateTime(e.mtime)); if (e.rel.includes('/')) fact('path', e.rel.slice(0, e.rel.lastIndexOf('/')));
   v.dlg.setAttribute('aria-label', e.name);
   v.dlg.replaceChildren(h('div', { class: 'pane-wrap' }, pane, tools, v.index > 0 && iconBtn('left', t('prev'), () => step(-1), 'nav-prev'), v.index < v.files.length - 1 && iconBtn('right', t('next'), () => step(1), 'nav-next')),
     h('aside', { class: 'about' }, h('div', { class: 'about-top' }, starBtn(e), iconBtn('close', t('close'), () => closeViewer())), h('h2', null, e.name),
-      h('div', { class: 'actions' }, slicersFor(e).map((s, i) => h('button', { type: 'button', class: 'btn' + (i ? '' : ' primary'), onclick: () => openSlicer(e, s) }, !i && icon('print'), t('open_in', SLICERS[s]))), downloadLink(e), onPhone && (e.kind === 'mesh' || e.kind === 'gcode') && h('p', { class: 'muted small' }, t('phone_hint')), h('a', { class: 'btn ghost', href: '#/o/' + e.parent, onclick: ev => { ev.preventDefault(); const to = '#/o/' + e.parent; closeViewer(true); history.replaceState(null, '', to); route(); } }, icon('folder'), t('open_folder'))), info));
+      h('div', { class: 'actions' }, slicersFor(e).map((s, i) => h('button', { type: 'button', class: 'btn' + (i ? '' : ' primary'), onclick: () => openSlicer(e, s) }, !i && icon('print'), t('open_in', SLICERS[s]))), downloadLink(e), onPhone && (e.kind === 'mesh' || e.kind === 'gcode') && h('p', { class: 'muted small' }, t('phone_hint')), h('a', { class: 'btn ghost', href: '#/o/' + e.parent, onclick: ev => { ev.preventDefault(); const to = '#/o/' + e.parent; closeViewer(true); history.replaceState(null, '', to); route(); } }, icon('folder'), t('open_folder'))), print, info));
   const alive = () => viewer === v && v.files[v.index] === e;
+  if (/\.(3mf|gcode|gco|g)$/.test(e.ext)) printPanel(e, print, alive);
   const none = msg => { if (alive()) pane.replaceChildren(h('div', { class: 'none' }, icon(e.kind), h('p', null, msg || t('no_preview')))); };
   const raw = `/api/v1/files/${e.id}/raw`;
   if (e.kind === 'mesh' || (e.kind === 'gcode' && e.ext !== '.bgcode')) showModel(e, pane, tools, fact, alive, none);

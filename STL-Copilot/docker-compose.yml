@@ -1,7 +1,7 @@
 services:
   stl-copilot:
     build: .
-    image: stl-copilot:1.5.1
+    image: stl-copilot:1.5.2
     container_name: stl-copilot
     restart: unless-stopped
     # Benutzer und Gruppe, denen die Dateien gehören ("id" auf dem Server zeigt die Nummern).
