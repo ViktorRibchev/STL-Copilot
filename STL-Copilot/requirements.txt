@@ -1,0 +1,10 @@
+fastapi==0.168.5
+uvicorn==0.58.0
+numpy==2.5.5
+pillow==13.0.0
+lxml==6.2.1
+markdown-it-py==4.4.0
+pypdfium2==5.16.0
+segno==1.6.6
+cascadio==0.1.1
+fast-simplification==0.2.0

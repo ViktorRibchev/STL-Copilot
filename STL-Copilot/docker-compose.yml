@@ -1,0 +1,22 @@
+services:
+  stl-copilot:
+    build: .
+    image: stl-copilot:1.5.1
+    container_name: stl-copilot
+    restart: unless-stopped
+    # Benutzer und Gruppe, denen die Dateien gehören ("id" auf dem Server zeigt die Nummern).
+    # Nur mit Schreibrecht lassen sich Beschreibungen bearbeiten.
+    user: "1000:1000"
+    ports:
+      - "8095:8080"
+    environment:
+      TZ: Europe/Berlin
+      # Nur hinter einem Reverse-Proxy (https): dessen Adresse eintragen
+      # TRUSTED_PROXY: "172.18.0.1"
+    volumes:
+      # Datenbank, Vorschauen und Sicherungen der Beschreibungen
+      - ./daten:/data
+      # Beliebig viele Ordner einbinden: links der Pfad auf dem Server, rechts der Name.
+      # ":ro" am Ende bindet einen Ordner schreibgeschützt ein.
+      - /pfad/zu/3D-Druck:/bibliotheken/3D-Druck
+      # - /pfad/zu/Archiv:/bibliotheken/Archiv:ro

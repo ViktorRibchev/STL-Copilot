@@ -1,0 +1,10 @@
+.git
+.claude
+tests
+**/__pycache__
+**/*.pyc
+.pytest_cache
+daten
+README.md
+docker-compose.yml
+bilder

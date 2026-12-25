@@ -1,0 +1,278 @@
+import io
+import os
+import re
+import struct
+import sys
+import time
+import zipfile
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+from app import auth, db, main, mesh, previews, scanner, verwaltung  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+H = {"x-stl-copilot": "1"}
+PW = "nur-ein-testwert"
+
+
+def cube(s=10.0):
+    c = np.array([[x, y, z] for x in (0, s) for y in (0, s) for z in (0, s)], float)
+    f = [(0, 1, 3), (0, 3, 2), (4, 6, 7), (4, 7, 5), (0, 4, 5), (0, 5, 1),
+         (2, 3, 7), (2, 7, 6), (0, 2, 6), (0, 6, 4), (1, 5, 7), (1, 7, 3)]
+    return c[np.array(f)]
+
+
+def stl(tris):
+    rec = np.zeros(len(tris), np.dtype([("n", "<f4", 3), ("v", "<f4", (3, 3)), ("a", "<u2")]))
+    rec["v"] = tris
+    return b"\0" * 80 + struct.pack("<I", len(tris)) + rec.tobytes()
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    root = tmp_path / "bib"
+    halter = root / "Werkstatt" / "Halter für Größe 2"
+    (halter / "STL").mkdir(parents=True)
+    (halter / "STL" / "Teil 10.stl").write_bytes(stl(cube()))
+    (halter / "STL" / "Teil 2.stl").write_bytes(stl(cube()))
+    (halter / "README.md").write_text("# Halter\nHält den **Schraubendreher**.\n<script>x</script>\n![b](bild.png)", "utf-8")
+    from PIL import Image
+    Image.new("RGB", (900, 500), "red").save(halter / "bild.png")
+    (halter / "kaputt.stl").write_bytes(b"nix")
+    (halter / "seite.html").write_text("<script>alert(1)</script>")
+    (halter / ".geheim").write_text("x")
+    (root / "Leer").mkdir()
+    (tmp_path / "aussen.txt").write_text("geheim")
+    monkeypatch.setattr(db, "DATA", tmp_path / "data")
+    monkeypatch.setattr(main, "LIB_ROOT", root)
+    monkeypatch.setattr(scanner, "loop", lambda stop: None)
+    auth._fails.clear()
+    with TestClient(main.app) as c:
+        assert c.post("/api/v1/setup", json={"name": "Tom", "password": PW}).status_code == 200
+        scanner.scan_all()
+        yield c, root, halter
+
+
+def find(c, **kw):
+    return c.get("/api/v1/entries", params=kw).json()["entries"]
+
+
+def test_scan_projects_search_and_sort(env):
+    c, root, halter = env
+    assert [r["name"] for r in c.get("/api/v1/folders").json()] == ["Leer", "Werkstatt"]
+    p = find(c, projects=True)
+    assert [x["name"] for x in p] == ["Halter für Größe 2"]
+    assert p[0]["models"] == 3 and "Schraubendreher" in p[0]["teaser"]
+    assert p[0]["cover"]["kind"] == "mesh"
+    assert [x["name"] for x in find(c, q="schraubendreher")] == ["Halter für Größe 2"]
+    assert find(c, q="GROSSE halter")
+    assert [x["name"] for x in find(c, ext=".stl", q="teil")] == ["Teil 2.stl", "Teil 10.stl"]
+    assert not find(c, q="geheim") and not find(c, q="%")
+
+
+def test_vanished_mount_keeps_index(env):
+    c, root, halter = env
+    fid = find(c, q="teil 2.stl")[0]["id"]
+    c.put(f"/api/v1/favorites/{fid}", headers=H)
+    lib = root / "Werkstatt"
+    lib.rename(root / "weg")
+    scanner.scan_all()
+    assert find(c, favorites=True)
+    lib.mkdir()
+    scanner.scan_all()
+    assert find(c, favorites=True)
+    lib.rmdir()
+    (root / "weg").rename(lib)
+    (halter / "STL" / "Teil 2.stl").unlink()
+    scanner.scan_all()
+    assert not find(c, favorites=True) and find(c, q="teil 10")
+
+
+def test_folder_refresh_on_open(env):
+    c, root, halter = env
+    pid = find(c, projects=True)[0]["id"]
+    (halter / "neu").mkdir()
+    (halter / "neu" / "x.stl").write_bytes(stl(cube()))
+    (halter / "bild.png").unlink()
+    names = [e["name"] for e in c.get(f"/api/v1/folders/{pid}").json()["entries"]]
+    assert "neu" in names and "bild.png" not in names and find(c, q="x.stl")
+
+
+def test_description(env):
+    c, root, halter = env
+    pid = find(c, projects=True)[0]["id"]
+    d = c.get(f"/api/v1/folders/{pid}").json()["description"]
+    assert "<script>" not in d["html"] and "/raw" in d["html"] and d["can_edit"]
+    url = f"/api/v1/folders/{pid}/description"
+    assert c.put(url, headers=H, json={"text": "x", "version": "falsch"}).status_code == 409
+    r = c.put(url, headers=H, json={"text": "Neu: Käsereibe", "version": d["version"]})
+    assert r.status_code == 200 and (halter / "README.md").read_text("utf-8") == "Neu: Käsereibe"
+    assert find(c, q="kasereibe")
+    assert len(list((db.DATA / "sicherungen").iterdir())) == 1
+    lid = next(f["id"] for f in c.get("/api/v1/folders").json() if f["name"] == "Leer")
+    assert c.put(f"/api/v1/folders/{lid}/description", headers=H, json={"text": "A"}).status_code == 200
+    assert (root / "Leer" / "Beschreibung.md").read_text() == "A"
+    assert not list(halter.glob(".stl-copilot*"))
+    evil = c.post(f"/api/v1/folders/{pid}/render", headers=H, json={"text": "[a](javascript:alert(1)) ![x](../../../aussen.txt)"})
+    assert 'href="javascript' not in evil.json()["html"]
+    bad = ['<img src="bild.png" onerror="alert(1)" width="220">', '<img src=x onerror=alert(1)>', '<svg onload=alert(1)>',
+           '<p onclick="x">Hallo</p>', '<a href="javascript:x">a</a>', '<img src="javascript:x">', '<img src="https://a/&quot; onerror=&quot;x">',
+           '<scr<script>ipt>alert(1)</script>', '<iframe src="//x"></iframe>', '<p title=">" onclick="x">', '&lt;img src=x onerror=x&gt;']
+    for sample in bad + ["Text " + b for b in bad]:
+        out = c.post(f"/api/v1/folders/{pid}/render", headers=H, json={"text": sample}).json()["html"]
+        tags = re.findall(r"<[^>]*>", out)
+        assert not any(re.search(r'\son\w+=|javascript:|<(script|svg|iframe|a)\b', re.sub(r'"[^"]*"', '""', t)) for t in tags), (sample, out)
+    ok = c.post(f"/api/v1/folders/{pid}/render", headers=H, json={"text": bad[0]}).json()["html"]
+    assert re.search(r'<img src="/api/v1/files/\d+/raw" alt="" loading="lazy" width="220">', ok)
+
+
+def test_previews_and_files(env):
+    c, root, halter = env
+    s = find(c, q="teil 2.stl")[0]
+    g = c.get(f"/api/v1/files/{s['id']}/geometry")
+    assert g.content[:4] == b"DRM1" and b'"vol": 1000.0' in g.content
+    assert c.get(f"/api/v1/files/{s['id']}/geometry?full=true").status_code == 200
+    assert c.get(f"/api/v1/files/{s['id']}/thumb").headers["content-type"] == "image/png"
+    img = find(c, kind="image")[0]
+    assert c.get(f"/api/v1/files/{img['id']}/thumb").headers["content-type"] == "image/webp"
+    bad = find(c, q="kaputt")[0]
+    assert c.get(f"/api/v1/files/{bad['id']}/geometry").status_code == 415
+    html = c.get(f"/api/v1/files/{find(c, q='seite')[0]['id']}/raw")
+    assert html.headers["content-type"].startswith("text/plain") and "sandbox" in html.headers["content-security-policy"]
+    assert c.get(f"/api/v1/files/{s['id']}/raw", headers={"Range": "bytes=0-9"}).status_code == 206
+    pid = find(c, projects=True)[0]["id"]
+    z = zipfile.ZipFile(io.BytesIO(c.get(f"/api/v1/folders/{pid}/download").content))
+    assert z.testzip() is None and "Halter für Größe 2/STL/Teil 2.stl" in z.namelist()
+    assert not any("geheim" in n for n in z.namelist())
+    previews.cleanup()
+    assert c.get(f"/api/v1/files/{s['id']}/thumb").status_code == 200
+
+
+def test_slicer(env):
+    c, root, halter = env
+    s = find(c, q="teil 2.stl")[0]
+    r = c.post(f"/api/v1/files/{s['id']}/slicer", headers=H, json={"slicer": "bambu"}).json()
+    assert r["open"].startswith("bambustudio://open?file=http%3A")
+    c.cookies.clear()
+    f = c.get(r["url"])
+    assert f.status_code == 200
+    p = db.DATA / "x.3mf"
+    p.write_bytes(f.content)
+    t = mesh.load_3mf(p)
+    assert np.allclose(np.ptp(t.reshape(-1, 3), axis=0), 10) and round(mesh.volume(t)) == 1000
+    assert c.get(r["url"].replace(f"/{s['id']}/3mf/", f"/{s['id']}/orig/")).status_code == 403
+
+
+def test_users_tokens_and_rights(env):
+    c, root, halter = env
+    assert c.post("/api/v1/setup", json={"name": "B", "password": PW}).status_code == 403
+    assert c.post("/api/v1/users", json={"name": "Leser", "password": PW}).status_code == 403  # Header fehlt
+    assert c.post("/api/v1/users", headers=H, json={"name": "Leser", "password": PW}).status_code == 200
+    assert c.post("/api/v1/users", headers=H, json={"name": "LESER", "password": PW}).status_code == 409
+    me = c.get("/api/v1/me").json()
+    assert c.patch(f"/api/v1/users/{me['id']}", headers=H, json={"role": "leser"}).status_code == 409
+    assert c.delete(f"/api/v1/users/{me['id']}", headers=H).status_code == 409
+    pid = find(c, projects=True)[0]["id"]
+    ver = c.get(f"/api/v1/folders/{pid}").json()["description"]["version"]
+    ro = c.post("/api/v1/tokens", headers=H, json={"name": "App"}).json()
+    rw = c.post("/api/v1/tokens", headers=H, json={"name": "App2", "scope": "schreiben"}).json()
+    assert ro["qr"].startswith("<svg")
+    assert ro["token"] not in str(c.get("/api/v1/tokens").json())
+    c.cookies.clear()
+    assert c.get("/api/v1/folders").status_code == 401
+    a, b = ({"Authorization": "Bearer " + x["token"]} for x in (ro, rw))
+    assert c.get("/api/v1/folders", headers=a).status_code == 200
+    body = {"text": "T", "version": ver}
+    assert c.put(f"/api/v1/folders/{pid}/description", headers=a, json=body).status_code == 403
+    assert c.put(f"/api/v1/folders/{pid}/description", headers=b, json=body).status_code == 200
+    assert c.get("/api/v1/users", headers=b).status_code == 403
+    assert c.post("/api/v1/tokens", headers=b, json={"name": "x"}).status_code == 403
+    t = c.post("/api/v1/app-login", json={"name": "Leser", "password": PW, "device": "Handy"}).json()["token"]
+    l = {"Authorization": "Bearer " + t}
+    assert c.get("/api/v1/me", headers=l).json()["can_write"] is False
+    assert c.put(f"/api/v1/folders/{pid}/description", headers=l, json=body).status_code == 403
+
+
+def test_password_reset(env, capsys):
+    c, *_ = env
+    tok = c.post("/api/v1/tokens", headers=H, json={"name": "App"}).json()["token"]
+    with pytest.raises(SystemExit):
+        verwaltung.main(["passwort", "Gibtsnicht"])
+    verwaltung.main(["passwort", "tom"])
+    once = re.search(r"Einmal-Passwort: (\S+)", capsys.readouterr().out)[1]
+    assert c.get("/api/v1/folders").status_code == 401  # alte Anmeldung ist weg
+    assert c.post("/api/v1/login", json={"name": "Tom", "password": PW}).status_code == 401
+    assert c.post("/api/v1/app-login", json={"name": "Tom", "password": once}).status_code == 403
+    assert c.post("/api/v1/login", json={"name": "Tom", "password": once}).status_code == 200
+    assert c.get("/api/v1/me").json()["must_change"] is True
+    assert c.get("/api/v1/folders").status_code == 403 and c.get("/api/v1/users").status_code == 403
+    assert c.post("/api/v1/me/password", headers=H, json={"new": once}).status_code == 400
+    assert c.post("/api/v1/me/password", headers=H, json={"new": PW + "2"}).status_code == 200
+    assert c.get("/api/v1/folders").status_code == 200
+    assert c.post("/api/v1/me/password", headers=H, json={"new": PW}).status_code == 401  # jetzt wieder mit altem
+    a = {"Authorization": "Bearer " + tok}
+    assert c.get("/api/v1/folders", headers=a).status_code == 200
+    verwaltung.main(["passwort", "Tom", "--tokens-sperren"])
+    c.cookies.clear()
+    assert c.get("/api/v1/folders", headers=a).status_code == 401
+    db.run("UPDATE users SET role='leser', active=0")
+    verwaltung.main(["verwalter", "Tom"])
+    assert db.one("SELECT role,active FROM users") == {"role": "admin", "active": 1}
+
+
+def test_old_database_is_upgraded(tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "DATA", tmp_path)
+    db.conn().execute("CREATE TABLE users(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, pw TEXT, role TEXT, "
+                      "active INTEGER DEFAULT 1, prefs TEXT DEFAULT '{}', created INTEGER)")
+    db.conn().execute("INSERT INTO users(name,pw,role,created) VALUES('Alt','x','admin',1)")
+    db.init()
+    db.init()
+    assert db.one("SELECT name,must_change FROM users") == {"name": "Alt", "must_change": 0}
+
+
+def test_login_limit(env):
+    c, *_ = env
+    c.cookies.clear()
+    codes = [c.post("/api/v1/login", json={"name": "Tom", "password": "falsch"}).status_code for _ in range(9)]
+    assert codes == [401] * 8 + [429]
+
+
+def test_paths(env):
+    c, root, halter = env
+    assert c.get("/api/v1/fs", params={"path": str(root.parent)}).status_code == 400
+    assert c.post("/api/v1/libraries", headers=H, json={"name": "x", "path": str(root / "..")}).status_code == 400
+    assert c.get("/..%2f..%2frequirements.txt").status_code == 404
+    assert c.get("/api/nix").status_code == 404
+
+
+def test_ascii_stl_obj_gcode_simplify(tmp_path):
+    a = tmp_path / "a.stl"
+    a.write_text("solid x\n" + "".join("facet normal 0 0 0\nouter loop\n" + "".join(
+        "vertex %g %g %g\n" % tuple(v) for v in t) + "endloop\nendfacet\n" for t in cube()) + "endsolid")
+    assert mesh.volume(mesh.load(a, ".stl")) == pytest.approx(1000)
+    o = tmp_path / "a.obj"
+    o.write_text("v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nf 1/1 2/2 3/3 4/4\n")
+    assert len(mesh.load(o, ".obj")) == 2
+    g = tmp_path / "a.gcode"
+    g.write_text("G90\nM83\nG1 X0 Y0 Z0.2\nG1 X10 E1\nG1 X20\nG2 X30 Y0 I5 J0 E1 ; Bogen\n")
+    s = mesh.load_gcode(g)
+    assert s[0].tolist() == pytest.approx([0, 0, .2, 10, 0, .2]) and s[:, 4].max() == pytest.approx(5, abs=.1)
+    n = 220
+    x, y = np.meshgrid(np.arange(n), np.arange(n))
+    p = np.stack([x, y, np.sin(x / 9) * 5], -1).astype(np.float32)
+    t = np.concatenate([np.stack([p[:-1, :-1], p[:-1, 1:], p[1:, 1:]], 2).reshape(-1, 3, 3),
+                        np.stack([p[:-1, :-1], p[1:, 1:], p[1:, :-1]], 2).reshape(-1, 3, 3)])
+    r = mesh.simplify(t)
+    assert 5000 < len(r) <= mesh.PREVIEW_TRIS
+    # Oberfläche bleibt auf der Vorlage: höchstens 0,05 mm Abweichung an den Eckpunkten
+    q = r.reshape(-1, 3)
+    assert np.abs(q[:, 2] - np.sin(q[:, 0] / 9) * 5).max() < .05
+    # zwei Wände im Abstand von 0,5 mm verschmelzen nicht
+    wall = mesh.simplify(np.concatenate([t * [1, 1, 0], t * [1, 1, 0] + [0, 0, .5]]).astype(np.float32))
+    assert set(np.round(wall[:, :, 2].ravel(), 2)) == {0, .5}
+    # lose Dreiecke ohne gemeinsame Kanten
+    loose = np.random.default_rng(1).random((200_000, 3, 3), np.float32)
+    assert 0 < len(mesh.simplify(loose)) <= 4 * mesh.PREVIEW_TRIS

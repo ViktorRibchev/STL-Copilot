@@ -1,0 +1,482 @@
+import { CardStage, Viewer, clearCards, loadGeometry, webglOk } from './stage.js';
+import { HELP, errText, getLang, setLang, t } from './i18n.js';
+
+const DONATE = 'https://www.paypal.com/qrcodes/p2pqrc/UPCRG7TTXPNKC';
+const GITHUB = 'https://github.com/ossilampe';
+const DEFAULTS = { theme: 'system', accent: '#f28c1e', modelColor: '#f28c1e', lang: 'auto', view: 'kacheln', cardSize: 250, previews: '3d', spin: 'zeigen', perPage: 48, slicer: 'bambu', sort: 'name' };
+const SLICERS = { bambu: 'Bambu Studio', orca: 'OrcaSlicer' };
+const app = document.getElementById('app');
+let me = null, prefs = { ...DEFAULTS }, version = '', dirtyEditor = false;
+
+// ------------------------------------------------------------ Helfer
+function h(tag, props, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'class') el.className = v;
+    else if (k === 'style' && typeof v === 'object') for (const [a, b] of Object.entries(v)) el.style.setProperty(a, b);
+    else if (k in el && typeof v !== 'string') el[k] = v;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  el.append(...kids.flat(3).filter(x => x != null && x !== false));
+  return el;
+}
+const ICONS = {
+  folder: 'M3 6.5A1.5 1.5 0 0 1 4.5 5h4l2 2.5h9A1.5 1.5 0 0 1 21 9v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18z',
+  mesh: 'M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9', gcode: 'M5 19h14M7 16h10M7 13h10M9 10h6M12 3v4M10.5 7h3',
+  image: 'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15.5 9.5h.01', pdf: 'M6 3h8l4 4v14H6zM14 3v4h4M9 13h6M9 16.5h6', text: 'M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 15h6M9 18h3',
+  markdown: 'M3 6h18v12H3zM6.5 15V9l2.5 3 2.5-3v6M16 9v6M14 13l2 2 2-2', video: 'M4 5h16v14H4zM10 9l5 3-5 3z', audio: 'M9 18V6l10-2v12M9 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0zM19 16a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0z',
+  archive: 'M4 4h16v5H4zM5.5 9v11h13V9M10 13h4', cad: 'M4 20L15 9M12 6l6 6M14 4l6 6M4 20h6', other: 'M6 3h8l4 4v14H6zM14 3v4h4',
+  star: 'M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9l-5.2 2.8 1-5.9L3.500 9.700l5.900-.8z', search: 'M10.500 4a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM15.500 15.500L20 20',
+  download: 'M12 4v11M7.500 10.500L12 15l4.500-4.500M5 19.500h14', close: 'M6 6l12 12M18 6L6 18', left: 'M14.500 5.500L8 12l6.500 6.500', right: 'M9.500 5.500L16 12l-6.500 6.500', down: 'M6 9.500l6 6 6-6',
+  menu: 'M4 7h16M4 12h16M4 17h16', tree: 'M5 5h6M5 5v13h6M5 11.500h6M14 5h5M14 11.500h5M14 18h5', edit: 'M4 20l1-4.500L16 4.500l3.500 3.500L8.500 19z', refresh: 'M19 12a7 7 0 1 1-2-5l2 2M19 4v5h-5', heart: 'M12 20S4 15 4 9.300A4.300 4.300 0 0 1 12 7a4.300 4.300 0 0 1 8 2.300C20 15 12 20 12 20z',
+  kacheln: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z', liste: 'M4 6h16M4 10h16M4 14h16M4 18h16', details: 'M4 5h5v5H4zM4 14h5v5H4zM12 6h8M12 9h5M12 15h8M12 18h5',
+  print: 'M4 8l8-4 8 4-8 4zM4 12l8 4 8-4M4 16l8 4 8-4', home: 'M4 11l8-7 8 7v9h-5v-6H9v6H4z',
+};
+function icon(name) {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); s.classList.add('icon');
+  const p = document.createElementNS(s.namespaceURI, 'path'); p.setAttribute('d', ICONS[name] || ICONS.other); s.append(p); return s;
+}
+const iconBtn = (name, label, onclick, cls = '') => h('button', { type: 'button', class: 'icon-btn ' + cls, title: label, 'aria-label': label, onclick }, icon(name));
+
+async function api(path, { method = 'GET', body } = {}) {
+  let r;
+  try {
+    r = await fetch('/api/v1' + path, { method, headers: { 'x-stl-copilot': '1', ...(body !== undefined && { 'content-type': 'application/json' }) }, body: body === undefined ? undefined : JSON.stringify(body) });
+  } catch { throw new Error(errText('netz')); }
+  const data = await r.json().catch(() => ({}));
+  if (r.status === 401 && me) { me = null; start(); }
+  if (!r.ok) throw new Error(typeof data.detail === 'string' ? errText(data.detail) : errText(r.status === 422 ? 'eingabe' : 'netz'));
+  return data;
+}
+function toast(text, { error = false, action } = {}) {
+  const el = h('div', { class: 'toast' + (error ? ' error' : '') }, h('span', null, text), action);
+  document.getElementById('toasts').append(el); setTimeout(() => el.remove(), error || action ? 8000 : 3000);
+}
+const guard = fn => async (...a) => { try { return await fn(...a); } catch (e) { toast(e.message, { error: true }); } };
+const nf = (n, d = 0) => n.toLocaleString(getLang(), { maximumFractionDigits: d });
+function bytes(n) { const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0; while (n >= 1000 && i < 4) { n /= 1024; i++; } return `${nf(n, n < 10 && i ? 1 : 0)} ${u[i]}`; }
+const date = s => s ? new Date(s * 1000).toLocaleDateString(getLang(), { day: '2-digit', month: '2-digit', year: 'numeric' }) : '';
+const dateTime = s => s ? new Date(s * 1000).toLocaleString(getLang(), { dateStyle: 'short', timeStyle: 'short' }) : '';
+const typeName = e => e.is_dir ? t('folder') : (e.ext.slice(1) || '?').toUpperCase();
+const go = hash => { location.hash = hash; };
+
+function applyPrefs() {
+  setLang(prefs.lang);
+  const root = document.documentElement, dark = isDark();
+  root.dataset.theme = dark ? 'dark' : 'light';
+  root.style.setProperty('--accent', prefs.accent);
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(prefs.accent.slice(i, i + 2), 16) / 255).map(c => c <= 0.04 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+  root.style.setProperty('--on-accent', 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.2 ? '#14181d' : '#ffffff');
+  root.style.setProperty('--card', prefs.cardSize + 'px');
+}
+const isDark = () => prefs.theme === 'dark' || (prefs.theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyPrefs);
+let prefTimer, pending = {};
+function setPref(key, value) {
+  prefs[key] = value; pending[key] = value; applyPrefs(); clearTimeout(prefTimer);
+  prefTimer = setTimeout(guard(async () => { const p = pending; pending = {}; await api('/me/prefs', { method: 'PATCH', body: p }); }), 300);
+}
+
+// ------------------------------------------------------------ Start und Anmeldung
+async function start() {
+  clearCards(); closeViewer(true);
+  let st;
+  try { st = await api('/status'); } catch (e) { app.replaceChildren(h('main', { class: 'gate' }, h('p', null, e.message))); return; }
+  version = st.version;
+  if (!st.setup) { try { me = await api('/me'); } catch { me = null; } }
+  prefs = { ...DEFAULTS, ...(me?.prefs || {}) }; applyPrefs();
+  if (!me) return gate(st.setup);
+  if (me.must_change) return newPassword();
+  shell(); route();
+}
+function gate(setup) {
+  const err = h('p', { class: 'form-error', role: 'alert' });
+  const name = h('input', { name: 'username', autocomplete: 'username', required: true, maxLength: 60 });
+  const pw = h('input', { name: 'password', type: 'password', autocomplete: setup ? 'new-password' : 'current-password', required: true, minLength: setup ? 8 : 1 });
+  app.replaceChildren(h('main', { class: 'gate' }, h('form', { class: 'gate-box', onsubmit: async e => {
+    e.preventDefault(); err.textContent = '';
+    try { await api(setup ? '/setup' : '/login', { method: 'POST', body: { name: name.value.trim(), password: pw.value } }); start(); } catch (x) { err.textContent = x.message; }
+  } }, h('img', { src: 'logo.svg', alt: '', width: 56, height: 56 }), h('h1', null, setup ? t('setup_title') : 'STL-Copilot'), setup && h('p', { class: 'muted' }, t('setup_text')),
+    field(t('user'), name), field(t('password'), pw, setup && t('pw_rule')), err, h('button', { class: 'btn primary' }, setup ? t('setup_go') : t('login')), !setup && h('details', { class: 'forgot' }, h('summary', null, t('forgot')), h('p', { class: 'muted small' }, t('forgot_text')), h('code', { class: 'token' }, 'docker exec -it stl-copilot verwaltung passwort NAME')))));
+  name.focus();
+}
+function newPassword() {
+  const err = h('p', { class: 'form-error', role: 'alert' });
+  const pw = h('input', { type: 'password', autocomplete: 'new-password', required: true, minLength: 8 }), again = h('input', { type: 'password', autocomplete: 'new-password', required: true, minLength: 8 });
+  app.replaceChildren(h('main', { class: 'gate' }, h('form', { class: 'gate-box', onsubmit: async e => {
+    e.preventDefault(); err.textContent = '';
+    if (pw.value !== again.value) { err.textContent = t('pw_differ'); return; }
+    try { await api('/me/password', { method: 'POST', body: { new: pw.value } }); start(); } catch (x) { err.textContent = x.message; }
+  } }, h('img', { src: 'logo.svg', alt: '', width: 56, height: 56 }), h('h1', null, t('new_pw_title')), h('p', { class: 'muted' }, t('new_pw_text', me.name)),
+    field(t('new_pw'), pw, t('pw_rule')), field(t('pw_again'), again), err, h('button', { class: 'btn primary' }, t('save')))));
+  pw.focus();
+}
+function field(label, input, hint) { return h('label', { class: 'field' }, h('span', null, label), input, hint && h('small', { class: 'muted' }, hint)); }
+
+// ------------------------------------------------------------ Rahmen
+let main, treeBox, kpis, scanLine;
+function shell() {
+  const q = h('input', { type: 'search', placeholder: t('search'), 'aria-label': t('search') });
+  let timer; q.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => { const v = q.value.trim(); if (v) go('#/liste?q=' + encodeURIComponent(v)); else if (location.hash.includes('q=')) go('#/'); }, 300); });
+  const items = [['settings', '#/einstellungen/darstellung'], ['help', '#/hilfe'], ['support', '#/spenden'], ['developer', '#/entwickler']];
+  const pop = h('div', { class: 'popover', hidden: true }, h('div', { class: 'who' }, h('strong', null, me.name), h('span', { class: 'muted' }, t(me.role))),
+    items.map(([k, u]) => h('a', { href: u }, t(k))), h('button', { type: 'button', onclick: guard(async () => { await api('/logout', { method: 'POST' }); me = null; location.hash = ''; start(); }) }, t('logout')));
+  const menuBtn = h('button', { type: 'button', class: 'btn', 'aria-haspopup': 'true', onclick: e => { e.stopPropagation(); pop.hidden = !pop.hidden; } }, icon('menu'), h('span', { class: 'wide' }, t('menu')));
+  document.addEventListener('click', () => { pop.hidden = true; });
+  const side = h('aside', { class: 'side', id: 'side' });
+  treeBox = h('div', { class: 'tree' });
+  side.append(h('nav', { 'aria-label': t('libraries') }, h('a', { class: 'side-link', href: '#/' }, icon('home'), t('overview')), h('a', { class: 'side-link', href: '#/liste?projects=1' }, icon('mesh'), t('projects')), h('a', { class: 'side-link', href: '#/liste?favorites=1' }, icon('star'), t('favorites')), h('h2', null, t('libraries')), treeBox));
+  side.addEventListener('click', e => { if (e.target.closest('a')) document.body.classList.remove('side-open'); });
+  main = h('main', { id: 'main', tabIndex: -1 }); kpis = h('div', { class: 'kpis', role: 'group', 'aria-label': t('filter') }); scanLine = h('div', { class: 'scanline', hidden: true });
+  app.replaceChildren(h('header', { class: 'bar' }, iconBtn('tree', t('libraries'), () => document.body.classList.toggle('side-open'), 'only-narrow'),
+    h('a', { class: 'brand', href: '#/' }, h('img', { src: 'logo.svg', alt: '', width: 32, height: 32 }), h('span', { class: 'wide' }, 'STL-Copilot')),
+    h('div', { class: 'search' }, icon('search'), q),
+    h('a', { class: 'btn ghost wide', href: '#/spenden' }, icon('heart'), t('support')),
+    me.can_write && iconBtn('refresh', t('scan'), guard(async () => { await api('/scan', { method: 'POST' }); setTimeout(() => watchScan(true), 300); })),
+    h('div', { class: 'menu' }, menuBtn, pop)),
+  h('div', { class: 'body' }, side, h('div', { class: 'shade', onclick: () => document.body.classList.remove('side-open') }), h('div', { class: 'content' }, scanLine, kpis, main)));
+  shell.q = q; loadTree(); loadStats(); watchScan();
+}
+async function loadTree() {
+  const branch = async parent => {
+    const rows = await api('/tree' + (parent ? '?parent=' + parent : ''));
+    return h('ul', null, rows.map(r => {
+      const li = h('li', null);
+      const tog = h('button', { type: 'button', class: 'twist', 'aria-expanded': 'false', 'aria-label': r.name, onclick: guard(async () => {
+        const old = li.querySelector(':scope > ul'); tog.setAttribute('aria-expanded', String(!old)); if (old) old.remove(); else li.append(await branch(r.id));
+      }) }, icon('right'));
+      li.append(h('div', { class: 'node' }, r.more ? tog : h('span', { class: 'twist' }), h('a', { href: '#/o/' + r.id, 'data-id': String(r.id) }, h('span', null, r.name), r.models ? h('small', null, nf(r.models)) : '')));
+      return li;
+    }));
+  };
+  try { treeBox.replaceChildren(await branch()); markTree(); } catch { /* Meldung kommt schon von der Hauptansicht */ }
+}
+function markTree() { const id = location.hash.match(/^#\/o\/(\d+)/)?.[1]; treeBox?.querySelectorAll('a').forEach(a => a.classList.toggle('on', a.dataset.id === id)); }
+const KPI = [['ext', '.stl', 'STL'], ['ext', '.3mf', '3MF'], ['ext', '.step,.stp', 'STEP'], ['ext', '.obj', 'OBJ'], ['ext', '.glb', 'GLB'], ['kind', 'gcode'], ['kind', 'image'], ['kind', 'pdf'], ['kind', 'markdown'], ['kind', 'text'], ['kind', 'video'], ['kind', 'audio'], ['kind', 'archive'], ['kind', 'cad'], ['kind', 'other']];
+async function loadStats() {
+  let s; try { s = await api('/stats'); } catch { return; }
+  const chip = (href, label, n) => h('a', { class: 'kpi', href }, h('b', null, nf(n)), h('span', null, label));
+  kpis.replaceChildren(chip('#/liste?projects=1', t('projects'), s.projects), chip('#/liste?favorites=1', t('favorites'), s.favorites),
+    ...KPI.map(([f, v, label]) => { const n = v.split(',').reduce((a, x) => a + (s[f][x] || 0), 0); return n ? chip(`#/liste?${f}=${v}`, label || t(v), n) : ''; }));
+  markKpi();
+}
+function markKpi() { kpis?.querySelectorAll('a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === location.hash)); }
+let scanTimer;
+async function watchScan(started) {
+  clearTimeout(scanTimer); let s; try { s = await api('/scan'); } catch { return; }
+  scanLine.hidden = !s.running; scanLine.textContent = s.running ? t('scanning', nf(s.seen)) : '';
+  if (s.running) scanTimer = setTimeout(() => watchScan(true), 1000);
+  else if (started) { loadTree(); loadStats(); if (/^#\/?($|o\/|liste)/.test(location.hash) && !dirtyEditor && !viewer) route(); }
+}
+
+// ------------------------------------------------------------ Vorschau-Flächen
+function thumbArea(e, cls = 'stage') {
+  const box = h('div', { class: cls }), c = e.cover;
+  const blank = why => { box.replaceChildren(icon(e.is_dir ? 'folder' : e.kind)); box.classList.add('blank'); box.classList.remove('busy'); if (why) box.title = why; };
+  if (!c || (c.kind === 'mesh' && prefs.previews === 'aus')) { blank(); return box; }
+  if (c.kind === 'mesh' && prefs.previews === '3d' && webglOk()) {
+    box.classList.add('busy', 'solid');
+    const cv = h('canvas', null); box.append(cv);
+    const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    new CardStage(cv, `/api/v1/files/${c.id}/geometry?g=2&v=${c.v}`, { color: prefs.modelColor, spin: calm ? 'nie' : prefs.spin, onError: blank,
+      onReady: m => { box.classList.remove('busy'); const d = box.closest('.row')?.querySelector('.dims'); if (d && !e.is_dir) d.textContent = m.size.map(v => nf(v, 1)).join(' × ') + ' mm'; } });
+  } else {
+    box.classList.add(c.kind === 'image' ? 'photo' : 'solid');
+    box.append(h('img', { src: c.image, alt: '', loading: 'lazy', draggable: false, onerror: () => blank() }));
+  }
+  return box;
+}
+function starBtn(e) {
+  const b = iconBtn('star', e.favorite ? t('unstar') : t('star'), guard(async ev => {
+    ev.preventDefault(); ev.stopPropagation();
+    e.favorite = (await api('/favorites/' + e.id, { method: e.favorite ? 'DELETE' : 'PUT' })).favorite; paint(); loadStats();
+  }), 'star');
+  const paint = () => { b.classList.toggle('on', e.favorite); b.title = e.favorite ? t('unstar') : t('star'); b.setAttribute('aria-label', b.title); b.setAttribute('aria-pressed', String(e.favorite)); };
+  paint(); return b;
+}
+// Bambu Studio nimmt per Link keinen reinen G-Code; der bevorzugte Slicer steht vorn
+// Auf Handy und Tablet gibt es keinen der Slicer, dort bleibt der Download
+const onPhone = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (/Mac/.test(navigator.platform) && navigator.maxTouchPoints > 1);
+const slicersFor = e => e.is_dir || onPhone ? [] : Object.keys(SLICERS).filter(s => e.kind === 'mesh' ? e.ext !== '.glb' : e.kind === 'gcode' && (s === 'orca' || e.ext === '.gcode.3mf')).sort((a, b) => (b === prefs.slicer) - (a === prefs.slicer));
+const openSlicer = guard(async (e, which) => {
+  if (e.kind === 'mesh' && which === 'bambu' && e.ext !== '.3mf') toast(t('slicer_prep'));
+  const r = await api(`/files/${e.id}/slicer`, { method: 'POST', body: { slicer: which } });
+  location.href = r.open;
+  toast(t('slicer_sent', SLICERS[which]), { action: h('a', { href: '#/hilfe', onclick: () => closeViewer() }, t('slicer_help')) });
+});
+const downloadUrl = e => `/api/v1/${e.is_dir ? 'folders' : 'files'}/${e.id}/download`;
+const downloadLink = (e, small) => h('a', { class: small ? 'icon-btn' : 'btn', href: downloadUrl(e), download: '', title: e.is_dir ? t('download_zip') : t('download'), 'aria-label': e.is_dir ? t('download_zip') : t('download'), onclick: ev => ev.stopPropagation() }, icon('download'), !small && (e.is_dir ? t('download_zip') : t('download')));
+const quickSlice = e => { const [s] = slicersFor(e); return s && iconBtn('print', t('open_in', SLICERS[s]), ev => { ev.preventDefault(); ev.stopPropagation(); openSlicer(e, s); }); };
+
+function entryList(rows, showPath) {
+  const files = rows.filter(r => !r.is_dir), v = prefs.view;
+  const open = e => ev => { if (!e.is_dir) { ev.preventDefault(); openViewer(files, files.indexOf(e)); } };
+  const link = (e, cls, ...kids) => h('a', { class: cls, href: e.is_dir ? '#/o/' + e.id : downloadUrl(e), draggable: false, onclick: open(e) }, ...kids);
+  const where = e => showPath && e.rel.includes('/') ? e.rel.slice(0, e.rel.lastIndexOf('/')) : '';
+  const facts = e => e.is_dir ? (e.models ? t('nmodels', e.models) : t('nfiles', e.files)) : bytes(e.size);
+  if (v === 'kacheln') return h('div', { class: 'grid' }, rows.map(e => h('article', { class: 'card' + (e.is_dir ? ' dir' : '') },
+    link(e, 'card-link', thumbArea(e), h('div', { class: 'card-text' }, h('h3', { title: e.name }, e.name), where(e) && h('p', { class: 'where' }, where(e)), e.is_dir && e.teaser && h('p', { class: 'teaser' }, e.teaser),
+      h('p', { class: 'facts' }, h('span', { class: 'tag' }, typeName(e)), e.status === 'fehlt' ? h('span', { class: 'bad' }, t('missing')) : facts(e)))),
+    h('div', { class: 'card-tools' }, starBtn(e), quickSlice(e), downloadLink(e, true)))));
+  if (v === 'details') return h('div', { class: 'rows' }, rows.map(e => h('article', { class: 'row' }, link(e, 'row-link', thumbArea(e, 'stage mini'),
+    h('div', { class: 'row-text' }, h('h3', null, e.name), where(e) && h('p', { class: 'where' }, where(e)), e.teaser && h('p', { class: 'teaser' }, e.teaser),
+      h('p', { class: 'facts' }, h('span', { class: 'tag' }, typeName(e)), e.is_dir ? [h('span', null, t('nmodels', e.models)), h('span', null, t('nfiles', e.files))] : '', h('span', null, bytes(e.size)), h('span', null, date(e.mtime)), h('span', { class: 'dims' })))),
+  h('div', { class: 'row-tools' }, starBtn(e), quickSlice(e), downloadLink(e, true)))));
+  return h('div', { class: 'table-wrap' }, h('table', { class: 'list' }, h('thead', null, h('tr', null, h('th', null, t('name')), h('th', null, t('type')), h('th', { class: 'num' }, t('size')), h('th', { class: 'num' }, t('changed')), h('th', null))),
+    h('tbody', null, rows.map(e => h('tr', null, h('td', null, link(e, 'name', icon(e.is_dir ? 'folder' : e.kind), h('span', null, e.name, where(e) && h('small', null, where(e))))), h('td', null, typeName(e)), h('td', { class: 'num' }, bytes(e.size)), h('td', { class: 'num' }, date(e.mtime)), h('td', { class: 'tools' }, starBtn(e), quickSlice(e), downloadLink(e, true)))))));
+}
+function viewBar(redraw, reload) {
+  const views = h('div', { class: 'segment', role: 'group', 'aria-label': t('view') }, ['kacheln', 'details', 'liste'].map(v => h('button', { type: 'button', title: t('v_' + v), 'aria-label': t('v_' + v), 'aria-pressed': String(prefs.view === v), onclick: ev => {
+    setPref('view', v); views.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b === ev.currentTarget))); redraw();
+  } }, icon(v), h('span', { class: 'wide' }, t('v_' + v)))));
+  return h('div', { class: 'viewbar' }, select(['name', 'neu', 'groesse', 'typ'].map(s => [s, t('s_' + s)]), prefs.sort, v => { setPref('sort', v); reload(); }, t('sort')), views);
+}
+function select(opts, value, onchange, label) { return h('select', { 'aria-label': label, onchange: e => onchange(e.target.value) }, opts.map(([v, l]) => h('option', { value: v, selected: v === value }, l))); }
+
+// ------------------------------------------------------------ Seiten
+let run = 0, lastHash = '';
+async function route() {
+  if (!me) return;
+  const hash = location.hash || '#/';
+  if (dirtyEditor && hash !== lastHash && !confirm(t('unsaved'))) { history.replaceState(null, '', lastHash); return; }
+  const same = hash === lastHash; dirtyEditor = false; lastHash = hash;
+  const id = ++run, [path, query] = hash.slice(1).split('?'), p = path.split('/').filter(Boolean), params = new URLSearchParams(query);
+  if (shell.q && document.activeElement !== shell.q) shell.q.value = params.get('q') || '';
+  markTree(); markKpi();
+  kpis.hidden = ['einstellungen', 'hilfe', 'spenden', 'entwickler'].includes(p[0]);
+  try {
+    let page;
+    if (p[0] === 'o') page = await folderPage(+p[1]);
+    else if (p[0] === 'liste') page = await listPage(params);
+    else if (p[0] === 'einstellungen') page = await settingsPage(p[1] || 'darstellung');
+    else if (p[0] === 'hilfe') page = helpPage();
+    else if (p[0] === 'spenden') page = donatePage();
+    else if (p[0] === 'entwickler') page = devPage();
+    else page = await homePage();
+    if (id !== run) return clearCards(page);
+    clearCards(main); main.replaceChildren(page); if (!same) scrollTo(0, 0);
+  } catch (e) { if (id === run) { clearCards(main); main.replaceChildren(h('p', { class: 'empty' }, e.message)); } }
+}
+addEventListener('hashchange', () => { if (viewer) closeViewer(true); route(); });
+addEventListener('beforeunload', e => { if (dirtyEditor) e.preventDefault(); });
+
+async function homePage() {
+  const rows = await api('/folders');
+  if (!rows.length) return h('div', { class: 'empty' }, h('p', null, t('no_libs')), me.role === 'admin' && h('a', { class: 'btn primary', href: '#/einstellungen/bibliotheken' }, t('add_lib')));
+  if (rows.length === 1) return folderPage(rows[0].id);
+  const box = h('div', null); const draw = () => { clearCards(box); box.replaceChildren(entryList(rows)); }; draw();
+  return h('div', null, h('div', { class: 'head' }, h('h1', null, t('libraries')), viewBar(draw, draw)), box);
+}
+async function folderPage(id) {
+  let data = await api(`/folders/${id}?sort=${prefs.sort}`);
+  const box = h('div', null);
+  const draw = () => {
+    clearCards(box); const e = data.entries, dirs = e.filter(x => x.is_dir), files = e.filter(x => !x.is_dir);
+    if (!e.length) return box.replaceChildren(h('p', { class: 'empty' }, t('empty_folder')));
+    const part = (label, rows) => rows.length ? [dirs.length && files.length ? h('h2', { class: 'part' }, label, h('small', null, nf(rows.length))) : '', entryList(rows)] : [];
+    box.replaceChildren(...part(t('folders'), dirs), ...part(t('files'), files));
+  };
+  draw();
+  const f = data.folder, trail = data.crumbs.slice(0, -1);
+  return h('div', null,
+    h('nav', { class: 'crumbs', 'aria-label': t('path') }, h('a', { href: '#/' }, t('overview')), trail.map(c => [h('span', null, '/'), h('a', { href: '#/o/' + c.id }, c.name)])),
+    h('div', { class: 'head' }, h('div', { class: 'title' }, h('h1', null, f.name), starBtn(f)), h('div', { class: 'head-tools' }, f.files ? downloadLink(f) : '', viewBar(draw, guard(async () => { data = await api(`/folders/${id}?sort=${prefs.sort}`); draw(); })))),
+    h('div', { class: 'folder' }, descriptionBox(f, data.description, data.entries), box));
+}
+function descriptionBox(folder, d, entries) {
+  const box = h('section', { class: 'desc' });
+  const show = () => {
+    dirtyEditor = false;
+    if (!d.file && !d.can_edit) { box.hidden = true; return; }
+    const body = h('div', { class: 'md' }); body.innerHTML = d.html; // vom Server erzeugt, ohne fremdes HTML
+    box.classList.toggle('none', !d.file);
+    box.replaceChildren(h('header', null, h('h2', null, d.file || t('description')), d.can_edit && h('button', { type: 'button', class: 'btn small', onclick: edit }, icon('edit'), d.file ? t('edit') : t('add_desc'))), d.file ? body : h('p', { class: 'muted' }, t('no_desc')), d.file && d.read_only && me.can_write ? h('p', { class: 'muted small' }, t('desc_ro')) : '');
+  };
+  const edit = () => {
+    const ta = h('textarea', { spellcheck: true, 'aria-label': t('description') }); ta.value = d.text || `# ${folder.name}\n\n`;
+    const out = h('div', { class: 'md' }); out.innerHTML = d.html;
+    let timer; const render = guard(async () => { out.innerHTML = (await api(`/folders/${folder.id}/render`, { method: 'POST', body: { text: ta.value } })).html; });
+    const changed = () => { dirtyEditor = true; clearTimeout(timer); timer = setTimeout(render, 350); };
+    ta.addEventListener('input', changed);
+    const wrap = (a, b = '', dflt = '') => { ta.focus(); const s = ta.value.slice(ta.selectionStart, ta.selectionEnd) || dflt; ta.setRangeText(a + s + b, ta.selectionStart, ta.selectionEnd, 'end'); changed(); };
+    const pics = entries.filter(e => e.kind === 'image');
+    const save = guard(async () => { d = await api(`/folders/${folder.id}/description`, { method: 'PUT', body: { text: ta.value, version: d.version } }); toast(t('saved')); show(); });
+    ta.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key === 's') { e.preventDefault(); save(); } });
+    box.classList.remove('none');
+    box.replaceChildren(h('header', null, h('h2', null, d.file || t('description')), h('div', { class: 'edit-tools' },
+      h('button', { type: 'button', class: 'btn small', onclick: () => wrap('## ') }, t('heading')), h('button', { type: 'button', class: 'btn small', onclick: () => wrap('**', '**', t('bold')) }, t('bold')), h('button', { type: 'button', class: 'btn small', onclick: () => wrap('- ') }, t('list')), h('button', { type: 'button', class: 'btn small', onclick: () => wrap('[', '](https://)', 'Text') }, t('link')),
+      pics.length ? select([['', t('picture')], ...pics.map(p => [p.name, p.name])], '', v => v && wrap(`![${v}](<${v}>)\n`), t('picture')) : '')),
+    h('div', { class: 'editor' }, ta, out), h('footer', null, h('button', { type: 'button', class: 'btn primary', onclick: save }, t('save')), h('button', { type: 'button', class: 'btn', onclick: () => { if (!dirtyEditor || confirm(t('unsaved'))) show(); } }, t('cancel'))));
+    ta.focus(); if (!d.file) render();
+  };
+  show(); return box;
+}
+async function listPage(params) {
+  const page = +params.get('page') || 1;
+  const load = () => { const q = new URLSearchParams(params); q.set('page', page); q.set('per_page', prefs.perPage); q.set('sort', prefs.sort); return api('/entries?' + q); };
+  let d = await load(); const box = h('div', null);
+  const title = params.get('q') ? `„${params.get('q')}“` : params.get('projects') ? t('projects') : params.get('favorites') ? t('favorites') : (KPI.find(k => params.get(k[0]) === k[1])?.[2] || t(params.get('kind') || 'all'));
+  const draw = () => { clearCards(box); box.replaceChildren(d.total ? entryList(d.entries, true) : h('p', { class: 'empty' }, params.get('favorites') ? t('no_favs') : t('no_hits'))); }; draw();
+  const pages = Math.ceil(d.total / prefs.perPage), to = n => { const q = new URLSearchParams(params); q.set('page', n); return '#/liste?' + q; };
+  return h('div', null, h('div', { class: 'head' }, h('div', { class: 'title' }, h('h1', null, title), h('span', { class: 'muted' }, t('nhits', d.total))), viewBar(draw, guard(async () => { d = await load(); draw(); }))), box,
+    pages > 1 && h('nav', { class: 'pager' }, page > 1 && h('a', { class: 'btn', href: to(page - 1) }, icon('left')), h('span', null, `${page} / ${pages}`), page < pages && h('a', { class: 'btn', href: to(page + 1) }, icon('right'))));
+}
+
+// ------------------------------------------------------------ Große Ansicht
+let viewer = null;
+function openViewer(files, index) {
+  const last = document.activeElement;
+  const dlg = h('div', { class: 'viewer', role: 'dialog', 'aria-modal': 'true', tabIndex: -1 });
+  document.body.append(dlg); document.body.classList.add('locked'); clearTimeout(scanTimer);
+  viewer = { dlg, files, index, last }; history.pushState({ viewer: true }, ''); showFile(); dlg.focus();
+}
+function closeViewer(fromHistory) {
+  if (!viewer) return; const v = viewer; viewer = null; v.stage?.dispose(); v.dlg.remove(); document.body.classList.remove('locked'); v.last?.focus?.({ preventScroll: true });
+  if (!fromHistory && history.state?.viewer) history.back();
+}
+addEventListener('popstate', () => { if (viewer) closeViewer(true); });
+addEventListener('keydown', e => {
+  if (!viewer || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
+  if (e.key === 'Escape') closeViewer(); else if (e.key === 'ArrowLeft') step(-1); else if (e.key === 'ArrowRight') step(1);
+  else if (e.key === 'Tab') { const f = [...viewer.dlg.querySelectorAll('button,a[href],select,input')].filter(x => x.offsetParent); const a = f[0], b = f.at(-1); if (e.shiftKey && (document.activeElement === a || document.activeElement === viewer.dlg)) { e.preventDefault(); b.focus(); } else if (!e.shiftKey && document.activeElement === b) { e.preventDefault(); a.focus(); } }
+});
+function step(d) { const n = viewer.index + d; if (n >= 0 && n < viewer.files.length) { viewer.index = n; showFile(); } }
+function showFile() {
+  const v = viewer, e = v.files[v.index]; v.stage?.dispose(); v.stage = null;
+  const pane = h('div', { class: 'pane' }), tools = h('div', { class: 'pane-tools' }), info = h('dl', { class: 'info' });
+  const fact = (k, val) => info.append(h('dt', null, t(k)), h('dd', null, val));
+  fact('type', typeName(e)); fact('size', bytes(e.size)); fact('changed', dateTime(e.mtime)); if (e.rel.includes('/')) fact('path', e.rel.slice(0, e.rel.lastIndexOf('/')));
+  v.dlg.setAttribute('aria-label', e.name);
+  v.dlg.replaceChildren(h('div', { class: 'pane-wrap' }, pane, tools, v.index > 0 && iconBtn('left', t('prev'), () => step(-1), 'nav-prev'), v.index < v.files.length - 1 && iconBtn('right', t('next'), () => step(1), 'nav-next')),
+    h('aside', { class: 'about' }, h('div', { class: 'about-top' }, starBtn(e), iconBtn('close', t('close'), () => closeViewer())), h('h2', null, e.name),
+      h('div', { class: 'actions' }, slicersFor(e).map((s, i) => h('button', { type: 'button', class: 'btn' + (i ? '' : ' primary'), onclick: () => openSlicer(e, s) }, !i && icon('print'), t('open_in', SLICERS[s]))), downloadLink(e), onPhone && (e.kind === 'mesh' || e.kind === 'gcode') && h('p', { class: 'muted small' }, t('phone_hint')), h('a', { class: 'btn ghost', href: '#/o/' + e.parent, onclick: ev => { ev.preventDefault(); const to = '#/o/' + e.parent; closeViewer(true); history.replaceState(null, '', to); route(); } }, icon('folder'), t('open_folder'))), info));
+  const alive = () => viewer === v && v.files[v.index] === e;
+  const none = msg => { if (alive()) pane.replaceChildren(h('div', { class: 'none' }, icon(e.kind), h('p', null, msg || t('no_preview')))); };
+  const raw = `/api/v1/files/${e.id}/raw`;
+  if (e.kind === 'mesh' || (e.kind === 'gcode' && e.ext !== '.bgcode')) showModel(e, pane, tools, fact, alive, none);
+  else if (e.kind === 'image') pane.append(h('img', { class: 'full', src: raw + '?v=' + e.mtime, alt: e.name, onerror: () => none() }));
+  else if (e.kind === 'pdf') pane.append(h('iframe', { src: raw, title: e.name }));
+  else if (e.kind === 'video') pane.append(h('video', { src: raw, controls: true, onerror: () => none() }));
+  else if (e.kind === 'audio') pane.append(h('audio', { src: raw, controls: true }));
+  else if (e.kind === 'text' || e.kind === 'markdown') api(`/files/${e.id}/text`).then(d => {
+    if (!alive()) return; const doc = h(d.html != null ? 'div' : 'pre', { class: d.html != null ? 'paper md' : 'paper' }); if (d.html != null) doc.innerHTML = d.html; else doc.textContent = d.text;
+    pane.replaceChildren(h('div', { class: 'scroll' }, d.cut && h('p', { class: 'muted' }, t('cut')), doc));
+  }).catch(x => none(x.message));
+  else if (e.kind === 'archive') api(`/files/${e.id}/archive`).then(d => { if (alive()) pane.replaceChildren(h('div', { class: 'scroll' }, h('div', { class: 'paper' }, h('p', null, t('nfiles', d.total)), h('ul', { class: 'zip' }, d.items.map(i => h('li', null, h('span', null, i.name), h('small', null, bytes(i.size))))), d.total > d.items.length && h('p', null, t('more_files', d.total - d.items.length))))); }).catch(x => none(x.message));
+  else none();
+}
+async function showModel(e, pane, tools, fact, alive, none) {
+  const busy = h('div', { class: 'spinner', role: 'status', 'aria-label': t('loading') }); pane.append(busy);
+  const url = `/api/v1/files/${e.id}/geometry?g=2&v=${e.mtime}`;
+  try {
+    if (!webglOk()) throw new Error(t('no_preview'));
+    const data = await loadGeometry(url); if (!alive()) return data.geo.dispose();
+    const s = viewer.stage = new Viewer(pane, { color: prefs.modelColor, dark: isDark() }); s.show(data); busy.remove();
+    const m = data.meta; fact(e.kind === 'gcode' ? 'area' : 'dims', m.size.map(x => nf(x, 1)).join(' × ') + ' mm');
+    const toggle = (label, on, fn) => { const b = h('button', { type: 'button', class: 'btn small', 'aria-pressed': String(on), onclick: () => { on = !on; b.setAttribute('aria-pressed', String(on)); fn(on); } }, label); return b; };
+    tools.append(h('button', { type: 'button', class: 'btn small', onclick: () => s.reset() }, t('reset')), h('button', { type: 'button', class: 'btn small', onclick: () => s.reset(0, 1.5) }, t('top')), toggle(t('grid'), true, x => s.setGrid(x)));
+    if (e.kind === 'gcode') {
+      const ls = s.layers(), out = h('output', null); fact('layers', nf(ls.length));
+      const set = i => { s.setEnd(ls[i].end); out.textContent = `${t('layer')} ${i + 1} / ${ls.length} · ${nf(ls[i].z, 2)} mm`; };
+      tools.append(h('label', { class: 'layers' }, out, h('input', { type: 'range', min: '0', max: String(ls.length - 1), value: String(ls.length - 1), 'aria-label': t('layer'), oninput: ev => set(+ev.target.value) }))); set(ls.length - 1); return;
+    }
+    fact('volume', nf(m.vol / 1000, 1) + ' cm³'); fact('triangles', nf(m.tri));
+    tools.append(toggle(t('wire'), false, x => s.setWire(x)));
+    if (m.n < m.tri) {
+      const full = async () => { btn.disabled = true; btn.textContent = t('loading'); try { const f = await loadGeometry(url + '&full=true'); if (alive()) s.show(f, true); else f.geo.dispose(); btn.remove(); } catch (x) { btn.textContent = x.message; } };
+      const btn = h('button', { type: 'button', class: 'btn small', onclick: full }, t('full_res')); tools.append(btn); if (m.tri <= 1_000_000) full();
+    }
+  } catch (x) { none(x.message); }
+}
+
+// ------------------------------------------------------------ Einstellungen
+async function settingsPage(tab) {
+  const tabs = [['darstellung', 'design', designTab], ['slicer', 'slicer', slicerTab], ['konto', 'account', accountTab], ['api', 'api', apiTab], ...(me.role === 'admin' ? [['bibliotheken', 'libraries', libsTab], ['benutzer', 'users', usersTab], ['system', 'sys', systemTab]] : [])];
+  const cur = tabs.find(x => x[0] === tab) || tabs[0];
+  return h('div', { class: 'settings' }, h('nav', { class: 'tabs', 'aria-label': t('settings') }, h('h1', null, t('settings')), tabs.map(([id, k]) => h('a', { href: '#/einstellungen/' + id, class: id === cur[0] ? 'on' : '', 'aria-current': id === cur[0] ? 'page' : null }, t(k)))), h('section', { class: 'panel' }, h('h2', null, t(cur[1])), await cur[2]()));
+}
+function radios(key, opts) {
+  return h('div', { class: 'segment', role: 'radiogroup' }, opts.map(([v, l]) => h('button', { type: 'button', role: 'radio', 'aria-checked': String(prefs[key] === v), onclick: ev => { setPref(key, v); ev.currentTarget.parentNode.querySelectorAll('button').forEach(b => b.setAttribute('aria-checked', String(b === ev.currentTarget))); if (key === 'lang') { shell(); route(); } } }, l)));
+}
+const opt = (label, control, hint) => h('div', { class: 'opt' }, h('div', null, h('span', null, label), hint && h('small', { class: 'muted' }, hint)), control);
+function colors(key) {
+  const list = ['#f28c1e', '#f2c200', '#4caf6e', '#1fa3a3', '#3b8eea', '#8b6be8', '#e0567a', '#9aa5b1'];
+  const custom = h('input', { type: 'color', value: prefs[key], 'aria-label': t(key === 'accent' ? 'accent' : 'model_color'), oninput: e => { setPref(key, e.target.value); mark(); } });
+  const box = h('div', { class: 'swatches' }, list.map(c => h('button', { type: 'button', style: { '--c': c }, 'data-c': c, 'aria-label': c, onclick: () => { setPref(key, c); custom.value = c; mark(); } })), custom);
+  const mark = () => box.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.c === prefs[key]))); mark(); return box;
+}
+function designTab() {
+  const size = h('input', { type: 'range', min: '160', max: '420', step: '10', value: String(prefs.cardSize), 'aria-label': t('card_size'), oninput: e => setPref('cardSize', +e.target.value) });
+  return h('div', null, opt(t('theme'), radios('theme', [['system', t('system')], ['light', t('light')], ['dark', t('dark')]])), opt(t('accent'), colors('accent')), opt(t('language'), radios('lang', [['auto', t('system')], ['de', 'Deutsch'], ['en', 'English']])),
+    opt(t('view'), radios('view', ['kacheln', 'details', 'liste'].map(v => [v, t('v_' + v)]))), opt(t('card_size'), size), opt(t('per_page'), select(['24', '48', '96', '192'].map(n => [n, n]), String(prefs.perPage), v => setPref('perPage', +v), t('per_page'))),
+    opt(t('previews'), radios('previews', [['3d', t('p_3d')], ['bild', t('p_bild')], ['aus', t('p_aus')]]), t('previews_hint')), opt(t('spin'), radios('spin', ['zeigen', 'immer', 'nie'].map(v => [v, t('sp_' + v)]))), opt(t('model_color'), colors('modelColor')));
+}
+const slicerTab = () => h('div', null, onPhone && h('p', null, t('phone_hint')), opt(t('slicer_pref'), radios('slicer', Object.entries(SLICERS))), h('div', { class: 'prose' }, HELP[getLang()][4][1].map(x => h('p', null, x))));
+function form(fields, label, submit) { return h('form', { class: 'form', onsubmit: e => { e.preventDefault(); guard(submit)(e.target); } }, fields, h('div', null, h('button', { class: 'btn primary' }, label))); }
+function accountTab() {
+  const a = h('input', { type: 'password', autocomplete: 'current-password', required: true }), b = h('input', { type: 'password', autocomplete: 'new-password', required: true, minLength: 8 });
+  return form([h('p', null, h('strong', null, me.name), ' · ', t(me.role)), field(t('old_pw'), a), field(t('new_pw'), b, t('pw_rule'))], t('change_pw'), async f => { await api('/me/password', { method: 'POST', body: { old: a.value, new: b.value } }); f.reset(); toast(t('saved')); });
+}
+async function copy(text) { try { await navigator.clipboard.writeText(text); } catch { const x = h('textarea', null); x.value = text; document.body.append(x); x.select(); document.execCommand('copy'); x.remove(); } toast(t('copied')); }
+async function apiTab() {
+  const box = h('div', null), fresh = h('div', null), name = h('input', { required: true, maxLength: 60, placeholder: t('token_name') });
+  const scope = select([['lesen', t('lesen')], ...(me.role === 'leser' ? [] : [['schreiben', t('schreiben')]])], 'lesen', () => {}, t('scope')), days = select([['', t('forever')], ...['30', '90', '365'].map(n => [n, t('days', n)])], '', () => {}, t('expires'));
+  const load = async () => {
+    const rows = await api('/tokens');
+    box.replaceChildren(rows.length ? h('div', { class: 'items' }, rows.map(r => h('div', { class: 'item' }, h('div', null, h('strong', null, r.name), h('p', { class: 'muted' }, h('code', null, r.hint), ` · ${t(r.scope)} · ${r.expires ? t('until', date(r.expires)) : t('forever')} · ${t('last_used')}: ${r.last_used ? dateTime(r.last_used) : t('never')}`)), h('button', { type: 'button', class: 'btn small danger', onclick: guard(async () => { if (confirm(t('revoke_q', r.name))) { await api('/tokens/' + r.id, { method: 'DELETE' }); load(); } }) }, t('revoke'))))) : h('p', { class: 'muted' }, t('no_tokens')));
+  };
+  await load();
+  return h('div', null, h('p', { class: 'muted' }, t('api_text')), form([field(t('name'), name), field(t('scope'), scope), field(t('expires'), days)], t('create_token'), async f => {
+    const r = await api('/tokens', { method: 'POST', body: { name: name.value.trim(), scope: scope.value, days: days.value ? +days.value : null } });
+    fresh.replaceChildren(h('div', { class: 'fresh' }, h('img', { class: 'qr', alt: 'QR', src: 'data:image/svg+xml,' + encodeURIComponent(r.qr) }), h('div', null, h('p', null, t('token_once')), h('code', { class: 'token' }, r.token), h('button', { type: 'button', class: 'btn', onclick: () => copy(r.token) }, t('copy'))))); f.reset(); load();
+  }), fresh, box, h('p', null, h('a', { href: '/api/openapi.json', target: '_blank' }, t('api_doc'))));
+}
+async function libsTab() {
+  const box = h('div', null);
+  const load = async () => {
+    const rows = await api('/libraries');
+    box.replaceChildren(h('div', { class: 'items' }, rows.map(r => {
+      const nm = h('input', { value: r.name, required: true, maxLength: 80 }), ex = h('textarea', { rows: 3 }); ex.value = r.excludes;
+      return h('details', { class: 'item lib' }, h('summary', null, h('strong', null, r.name), h('p', { class: 'muted' }, h('code', null, r.path), ` · ${r.status === 'fehlt' ? t('missing') : `${t('nfiles', r.files || 0)}, ${bytes(r.size || 0)}`} · ${r.writable ? t('writable') : t('readonly')} · ${r.scanned ? t('scanned', dateTime(r.scanned)) : t('not_scanned')}`)),
+        form([field(t('lib_name'), nm), field(t('excludes'), ex)], t('save'), async () => { await api('/libraries/' + r.id, { method: 'PATCH', body: { name: nm.value.trim(), excludes: ex.value } }); toast(t('saved')); after(); }),
+        h('button', { type: 'button', class: 'btn small danger', onclick: guard(async () => { if (confirm(t('del_lib_q', r.name))) { await api('/libraries/' + r.id, { method: 'DELETE' }); after(); } }) }, t('remove')));
+    })));
+  };
+  const after = () => { load(); setTimeout(() => watchScan(true), 400); };
+  await load();
+  const picker = h('div', { class: 'picker', hidden: true }), nm = h('input', { required: true, maxLength: 80 });
+  const browse = guard(async p => {
+    const d = await api('/fs?path=' + encodeURIComponent(p || '')); picker.hidden = false; const base = d.path.split(/[\\/]/).pop(); if (d.parent) nm.value = base;
+    picker.replaceChildren(h('p', null, h('code', null, d.path)), h('ul', null, d.parent && h('li', null, h('button', { type: 'button', onclick: () => browse(d.parent) }, icon('left'), t('up'))), d.dirs.map(x => h('li', null, h('button', { type: 'button', onclick: () => browse(x.path) }, icon('folder'), x.name)))),
+      form([field(t('lib_name'), nm)], t('choose'), async () => { await api('/libraries', { method: 'POST', body: { name: nm.value.trim(), path: d.path } }); picker.hidden = true; after(); }));
+  });
+  return h('div', null, h('p', { class: 'muted' }, t('lib_text')), box, h('button', { type: 'button', class: 'btn', onclick: () => browse('') }, icon('folder'), t('add_lib')), picker);
+}
+async function usersTab() {
+  const box = h('div', null), roles = ['leser', 'bearbeiter', 'admin'].map(r => [r, t(r)]);
+  const load = async () => {
+    const rows = await api('/users'), patch = (r, body) => guard(async () => { try { await api('/users/' + r.id, { method: 'PATCH', body }); toast(t('saved')); } finally { load(); } })();
+    box.replaceChildren(h('div', { class: 'items' }, rows.map(r => h('div', { class: 'item' }, h('div', null, h('strong', null, r.name), !r.active && h('span', { class: 'bad' }, ' ' + t('blocked'))), h('div', { class: 'item-tools' }, select(roles, r.role, v => patch(r, { role: v }), t('role')),
+      h('button', { type: 'button', class: 'btn small', onclick: () => pwForm(r) }, t('set_pw')),
+      r.id !== me.id && [h('button', { type: 'button', class: 'btn small', onclick: () => patch(r, { active: !r.active }) }, r.active ? t('block') : t('unblock')), h('button', { type: 'button', class: 'btn small danger', onclick: guard(async () => { if (confirm(t('del_user_q', r.name))) { await api('/users/' + r.id, { method: 'DELETE' }); load(); } }) }, t('remove'))])))));
+    function pwForm(r) { const i = h('input', { type: 'password', required: true, minLength: 8, autocomplete: 'new-password' }); const f = form([field(t('set_pw_q', r.name), i)], t('save'), async () => { await api('/users/' + r.id, { method: 'PATCH', body: { password: i.value } }); toast(t('saved')); load(); }); box.querySelector('.form')?.remove(); box.append(f); i.focus(); }
+  };
+  await load(); const n = h('input', { required: true, maxLength: 60, autocomplete: 'off' }), p = h('input', { type: 'password', required: true, minLength: 8, autocomplete: 'new-password' }), ro = select(roles, 'leser', () => {}, t('role'));
+  return h('div', null, h('p', { class: 'muted' }, t('roles_text')), box, h('h3', null, t('add_user')), form([field(t('user'), n), field(t('password'), p, t('pw_rule')), field(t('role'), ro)], t('add_user'), async f => { await api('/users', { method: 'POST', body: { name: n.value.trim(), password: p.value, role: ro.value } }); f.reset(); load(); }));
+}
+async function systemTab() {
+  const [s, scan] = await Promise.all([api('/settings'), api('/scan')]);
+  const num = (k, min, max) => h('input', { type: 'number', min: String(min), max: String(max), value: String(s[k]), required: true, name: k }), txt = k => h('input', { value: s[k], name: k }), ex = h('textarea', { rows: 8 }); ex.value = s.excludes;
+  const f = { scan_minutes: num('scan_minutes', 0, 10080), max_model_mb: num('max_model_mb', 1, 4000), public_url: txt('public_url'), desc_name: txt('desc_name') }; f.public_url.placeholder = location.origin;
+  return h('div', null, form([field(t('scan_minutes'), f.scan_minutes), field(t('max_model'), f.max_model_mb), field(t('desc_name'), f.desc_name), field(t('public_url'), f.public_url, t('public_url_hint')), field(t('excludes'), ex)], t('save'), async () => {
+    await api('/settings', { method: 'PUT', body: { scan_minutes: +f.scan_minutes.value, max_model_mb: +f.max_model_mb.value, public_url: f.public_url.value.trim(), desc_name: f.desc_name.value.trim(), excludes: ex.value } }); toast(t('saved'));
+  }), scan.warnings?.length ? [h('h3', null, t('warnings')), h('ul', null, scan.warnings.map(w => h('li', null, w)))] : '');
+}
+const helpPage = () => h('div', { class: 'prose page' }, h('h1', null, t('help')), HELP[getLang()].map(([title, ps]) => [h('h2', null, title), ps.map(p => h('p', null, p))]));
+const donatePage = () => h('div', { class: 'prose page' }, h('h1', null, t('thanks_h')), h('p', null, t('thanks')), h('p', null, h('a', { class: 'btn primary', href: DONATE, target: '_blank', rel: 'noopener noreferrer' }, icon('heart'), t('thanks_go'))), h('p', { class: 'muted' }, t('thanks_note')));
+const devPage = () => h('div', { class: 'prose page' }, h('h1', null, t('developer')), h('p', null, t('dev_text')), h('p', null, h('a', { href: GITHUB, target: '_blank', rel: 'noopener noreferrer' }, 'github.com/ossilampe')), h('p', null, `${t('version')} ${version}`), h('p', null, h('a', { href: '/api/openapi.json', target: '_blank' }, t('api_doc'))), h('h2', null, t('licenses')), h('ul', null, ['three.js (MIT)', 'FastAPI, Starlette, Pydantic (MIT/BSD)', 'NumPy, lxml (BSD)', 'Pillow (MIT-CMU)', 'markdown-it-py (MIT)', 'pypdfium2 / PDFium (Apache-2.0/BSD)', 'cascadio / Open CASCADE (LGPL-2.1)', 'fast-simplification (MIT)', 'segno (BSD)'].map(x => h('li', null, x))));
+
+start();

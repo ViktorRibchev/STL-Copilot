@@ -1,0 +1,847 @@
+import hashlib
+import hmac
+import io
+import json
+import logging
+import mimetypes
+import os
+import re
+import secrets
+import tempfile
+import threading
+import time
+import zipfile
+from contextlib import asynccontextmanager
+from html import escape, unescape
+from pathlib import Path
+from typing import Literal
+from urllib.parse import quote, unquote
+
+import segno
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from markdown_it import MarkdownIt
+from pydantic import BaseModel, Field
+
+from . import NAME, VERSION, auth, db, previews, scanner
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+LIB_ROOT = Path(os.environ.get("LIBRARY_ROOT", "/bibliotheken"))
+STATIC = Path(__file__).parent / "static"
+for _ext, _t in {".webp": "image/webp", ".md": "text/markdown", ".avif": "image/avif", ".js": "text/javascript",
+                 ".svg": "image/svg+xml", ".m4v": "video/mp4", ".m4a": "audio/mp4", ".mov": "video/quicktime",
+                 ".css": "text/css", ".3mf": "model/3mf", ".stl": "model/stl"}.items():
+    mimetypes.add_type(_t, _ext)
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    db.init()
+    first_start()
+    stop = threading.Event()
+    t = threading.Thread(target=scanner.loop, args=(stop,), daemon=True)
+    t.start()
+    yield
+    stop.set()
+    scanner.wake.set()
+
+
+def first_start():
+    """Beim allerersten Start jeden eingebundenen Ordner als Bibliothek anlegen."""
+    if not db.one("SELECT 1 FROM settings WHERE key='secret'"):
+        db.put_setting("secret", secrets.token_hex(32))
+        if LIB_ROOT.is_dir():
+            for p in sorted(LIB_ROOT.iterdir()):
+                if p.is_dir() and not p.name.startswith("."):
+                    db.run("INSERT OR IGNORE INTO libraries(name,path) VALUES(?,?)", p.name, str(p))
+    name, pw = os.environ.get("ADMIN_USER"), os.environ.get("ADMIN_PASSWORD")
+    if name and pw and not db.one("SELECT 1 FROM users"):
+        add_user(name, pw, "admin")
+
+
+app = FastAPI(title=NAME + " API", version=VERSION, lifespan=lifespan, docs_url=None, redoc_url=None,
+              openapi_url="/api/openapi.json")
+api = APIRouter(prefix="/api/v1")
+User = Depends(auth.current)
+Session = Depends(auth.session_only)
+Admin = Depends(auth.admin)
+
+
+@app.middleware("http")
+async def headers(request: Request, call_next):
+    r = await call_next(request)
+    r.headers.setdefault("Content-Security-Policy",
+                         "default-src 'self'; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline'; "
+                         "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'")
+    r.headers["X-Content-Type-Options"] = "nosniff"
+    r.headers["Referrer-Policy"] = "same-origin"
+    if request.url.path.startswith("/api/"):
+        r.headers.setdefault("Cache-Control", "no-store")
+    else:
+        r.headers.setdefault("Cache-Control", "no-cache")
+    return r
+
+
+# ---------------------------------------------------------------- Anmeldung
+class Credentials(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    password: str = Field(min_length=1, max_length=200)
+
+
+class NewUser(BaseModel):
+    name: str = Field(min_length=1, max_length=60, pattern=r"^\S(.*\S)?$")
+    password: str = Field(min_length=8, max_length=200)
+    role: Literal["leser", "bearbeiter", "admin"] = "leser"
+
+
+def add_user(name, pw, role):
+    if db.one("SELECT 1 FROM users WHERE name=?", name):
+        raise HTTPException(409, "name_vergeben")
+    return db.run("INSERT INTO users(name,pw,role,created) VALUES(?,?,?,?)",
+                  name, auth.hash_pw(pw), role, int(time.time())).lastrowid
+
+
+def set_cookie(request, response, user_id):
+    response.set_cookie(auth.COOKIE, auth.new_session(user_id), max_age=auth.SESSION_DAYS * 86400, httponly=True,
+                        samesite="lax", secure=request.url.scheme == "https")
+
+
+def client_ip(request):
+    return request.client.host if request.client else "?"
+
+
+@api.get("/status", tags=["Anmeldung"])
+def status():
+    """Ohne Anmeldung abrufbar: Version und ob die Ersteinrichtung noch fehlt."""
+    return {"name": NAME, "version": VERSION, "setup": not db.one("SELECT 1 FROM users")}
+
+
+_setup_lock = threading.Lock()
+
+
+@api.post("/setup", tags=["Anmeldung"])
+def setup(body: NewUser, request: Request, response: Response):
+    with _setup_lock:
+        if db.one("SELECT 1 FROM users"):
+            raise HTTPException(403, "schon_eingerichtet")
+        uid = add_user(body.name, body.password, "admin")
+    set_cookie(request, response, uid)
+    return {"ok": True}
+
+
+@api.post("/login", tags=["Anmeldung"])
+def login(body: Credentials, request: Request, response: Response):
+    set_cookie(request, response, auth.login(body.name, body.password, client_ip(request))["id"])
+    return {"ok": True}
+
+
+class AppLogin(Credentials):
+    device: str = Field("App", min_length=1, max_length=60)
+
+
+@api.post("/app-login", tags=["Anmeldung"])
+def app_login(body: AppLogin, request: Request):
+    """Für Apps: tauscht Name und Passwort gegen einen API-Token."""
+    user = auth.login(body.name, body.password, client_ip(request))
+    if user["must_change"]:
+        raise HTTPException(403, "passwort_aendern")
+    tid, tok = auth.new_token(user["id"], body.device, "lesen" if user["role"] == "leser" else "schreiben", None)
+    return {"id": tid, "token": tok}
+
+
+@api.post("/logout", tags=["Anmeldung"])
+def logout(request: Request, response: Response, user=Session):
+    db.run("DELETE FROM sessions WHERE hash=?", auth.sha(request.cookies[auth.COOKIE]))
+    response.delete_cookie(auth.COOKIE)
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- Eigenes Konto
+@api.get("/me", tags=["Konto"])
+def me(user=User):
+    return {**{k: user[k] for k in ("id", "name", "role", "prefs", "can_write", "via")},
+            "must_change": bool(user["must_change"])}
+
+
+@api.patch("/me/prefs", tags=["Konto"])
+def save_prefs(body: dict, user=User):
+    prefs = {**user["prefs"], **body}
+    text = json.dumps(prefs)
+    if len(text) > 8000:
+        raise HTTPException(400, "zu_gross")
+    db.run("UPDATE users SET prefs=? WHERE id=?", text, user["id"])
+    return prefs
+
+
+class PasswordChange(BaseModel):
+    old: str = Field("", max_length=200, description="Entfällt nach einem Einmal-Passwort")
+    new: str = Field(min_length=8, max_length=200)
+
+
+@api.post("/me/password", tags=["Konto"])
+def change_password(body: PasswordChange, request: Request, user=Session):
+    if not user["must_change"]:
+        auth.login(user["name"], body.old, client_ip(request))
+    elif auth.check_pw(body.new, user["pw"]):
+        raise HTTPException(400, "passwort_gleich")
+    db.run("UPDATE users SET pw=?, must_change=0 WHERE id=?", auth.hash_pw(body.new), user["id"])
+    db.run("DELETE FROM sessions WHERE user_id=? AND hash<>?", user["id"], auth.sha(request.cookies[auth.COOKIE]))
+    return {"ok": True}
+
+
+class NewToken(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    scope: Literal["lesen", "schreiben"] = "lesen"
+    days: int | None = Field(None, ge=1, le=3650)
+
+
+@api.get("/tokens", tags=["Konto"])
+def tokens(user=Session):
+    return db.all_("SELECT id,name,hint,scope,created,expires,last_used FROM tokens WHERE user_id=? ORDER BY id DESC",
+                   user["id"])
+
+
+@api.post("/tokens", tags=["Konto"])
+def create_token(body: NewToken, request: Request, user=Session):
+    """Der Token wird nur dieses eine Mal gezeigt. Der QR-Code enthält Adresse und Token als JSON."""
+    if body.scope == "schreiben" and user["role"] == "leser":
+        raise HTTPException(403, "keine_schreibrechte")
+    tid, tok = auth.new_token(user["id"], body.name, body.scope, body.days)
+    buf = io.BytesIO()
+    segno.make(json.dumps({"app": "stl-copilot", "url": base_url(request), "token": tok}), error="m").save(
+        buf, kind="svg", scale=5, border=3, dark="#000", light="#fff", xmldecl=False)
+    return {"id": tid, "token": tok, "qr": buf.getvalue().decode()}
+
+
+@api.delete("/tokens/{tid}", tags=["Konto"])
+def delete_token(tid: int, user=Session):
+    db.run("DELETE FROM tokens WHERE id=? AND user_id=?", tid, user["id"])
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- Verwaltung
+class UserPatch(BaseModel):
+    role: Literal["leser", "bearbeiter", "admin"] | None = None
+    active: bool | None = None
+    password: str | None = Field(None, min_length=8, max_length=200)
+
+
+@api.get("/users", tags=["Verwaltung"])
+def users(user=Admin):
+    return db.all_("SELECT id,name,role,active,created,(SELECT COUNT(*) FROM tokens t WHERE t.user_id=users.id) "
+                   "AS tokens FROM users ORDER BY name COLLATE NOCASE")
+
+
+@api.post("/users", tags=["Verwaltung"])
+def create_user(body: NewUser, user=Admin):
+    return {"id": add_user(body.name, body.password, body.role)}
+
+
+def need_other_admin(c, uid):
+    if not c.execute("SELECT 1 FROM users WHERE role='admin' AND active=1 AND id<>?", (uid,)).fetchone():
+        raise HTTPException(409, "letzter_admin")
+
+
+@api.patch("/users/{uid}", tags=["Verwaltung"])
+def patch_user(uid: int, body: UserPatch, user=Admin):
+    with db.transaction() as c:
+        if (body.role and body.role != "admin") or body.active is False:
+            need_other_admin(c, uid)
+        if body.role:
+            c.execute("UPDATE users SET role=? WHERE id=?", (body.role, uid))
+        if body.active is not None:
+            c.execute("UPDATE users SET active=? WHERE id=?", (int(body.active), uid))
+        if body.password:
+            c.execute("UPDATE users SET pw=?, must_change=? WHERE id=?",
+                      (auth.hash_pw(body.password), int(uid != user["id"]), uid))
+        if (body.password and uid != user["id"]) or body.active is False:
+            c.execute("DELETE FROM sessions WHERE user_id=?", (uid,))
+    return {"ok": True}
+
+
+@api.delete("/users/{uid}", tags=["Verwaltung"])
+def delete_user(uid: int, user=Admin):
+    with db.transaction() as c:
+        need_other_admin(c, uid)
+        c.execute("DELETE FROM users WHERE id=?", (uid,))
+    return {"ok": True}
+
+
+class Library(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    path: str = Field(min_length=1, max_length=1000)
+    excludes: str = Field("", max_length=5000)
+
+
+def library_path(text):
+    p, root = Path(os.path.realpath(text)), Path(os.path.realpath(LIB_ROOT))
+    if p != root and root not in p.parents:
+        raise HTTPException(400, "ordner_ausserhalb")
+    if not p.is_dir():
+        raise HTTPException(400, "ordner_fehlt")
+    return str(p)
+
+
+@api.get("/libraries", tags=["Verwaltung"])
+def libraries(user=Admin):
+    rows = db.all_("SELECT l.*, e.files, e.models, e.size FROM libraries l LEFT JOIN entries e "
+                   "ON e.lib=l.id AND e.rel='' ORDER BY l.name COLLATE NOCASE")
+    for r in rows:
+        r["writable"] = os.access(r["path"], os.W_OK)
+    return rows
+
+
+@api.post("/libraries", tags=["Verwaltung"])
+def add_library(body: Library, user=Admin):
+    path = library_path(body.path)
+    if db.one("SELECT 1 FROM libraries WHERE path=?", path):
+        raise HTTPException(409, "ordner_schon_da")
+    lid = db.run("INSERT INTO libraries(name,path,excludes) VALUES(?,?,?)", body.name, path, body.excludes).lastrowid
+    scanner.wake.set()
+    return {"id": lid}
+
+
+class LibraryPatch(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    excludes: str = Field("", max_length=5000)
+
+
+@api.patch("/libraries/{lid}", tags=["Verwaltung"])
+def patch_library(lid: int, body: LibraryPatch, user=Admin):
+    db.run("UPDATE libraries SET name=?, excludes=? WHERE id=?", body.name, body.excludes, lid)
+    db.run("UPDATE entries SET name=?, skey=? WHERE lib=? AND rel=''", body.name, scanner.sort_key(body.name), lid)
+    scanner.wake.set()
+    return {"ok": True}
+
+
+@api.delete("/libraries/{lid}", tags=["Verwaltung"])
+def delete_library(lid: int, user=Admin):
+    """Entfernt die Bibliothek nur aus dem Index; auf der Festplatte wird nichts gelöscht."""
+    with scanner.lock:
+        db.run("DELETE FROM libraries WHERE id=?", lid)
+    return {"ok": True}
+
+
+@api.get("/fs", tags=["Verwaltung"])
+def browse(path: str = "", user=Admin):
+    """Ordnerauswahl, begrenzt auf den eingebundenen Bereich."""
+    p = library_path(path or str(LIB_ROOT))
+    root = os.path.realpath(LIB_ROOT)
+    try:
+        dirs = sorted((e.name for e in os.scandir(p) if e.is_dir(follow_symlinks=False)
+                       and not e.name.startswith((".", "@", "#"))), key=scanner.sort_key)
+    except OSError:
+        raise HTTPException(403, "nicht_lesbar")
+    return {"path": p, "parent": None if p == root else str(Path(p).parent),
+            "dirs": [{"name": d, "path": os.path.join(p, d)} for d in dirs]}
+
+
+class Settings(BaseModel):
+    scan_minutes: int = Field(ge=0, le=10080)
+    excludes: str = Field(max_length=5000)
+    max_model_mb: int = Field(ge=1, le=4000)
+    public_url: str = Field("", max_length=300, pattern=r"^(https?://\S+)?$")
+    desc_name: str = Field(max_length=80, pattern=r"^[^/\\:*?\"<>|\x00-\x1f.][^/\\:*?\"<>|\x00-\x1f]*\.md$")
+
+
+@api.get("/settings", tags=["Verwaltung"])
+def get_settings(user=Admin):
+    return db.settings()
+
+
+@api.put("/settings", tags=["Verwaltung"])
+def put_settings(body: Settings, user=Admin):
+    for k, v in body.model_dump().items():
+        db.put_setting(k, v)
+    scanner.wake.set()
+    return db.settings()
+
+
+@api.get("/scan", tags=["Bibliothek"])
+def scan_state(user=User):
+    return scanner.state if user["role"] == "admin" else {k: scanner.state[k] for k in ("running", "seen", "finished")}
+
+
+@api.post("/scan", tags=["Bibliothek"])
+def scan_now(user=User):
+    if not user["can_write"]:
+        raise HTTPException(403, "keine_schreibrechte")
+    scanner.wake.set()
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- Bibliothek
+FIELDS = ("e.id,e.parent,e.lib,e.name,e.rel,e.is_dir,e.kind,e.ext,e.size,e.mtime,e.files,e.models,e.project,"
+          "substr(e.descr,1,400) AS teaser, c.id AS cover_id, c.kind AS cover_kind, c.ext AS cover_ext, c.mtime AS cover_mtime, "
+          "f.entry_id IS NOT NULL AS favorite")
+JOINS = ("FROM entries e LEFT JOIN entries c ON c.id=e.cover "
+         "LEFT JOIN favorites f ON f.entry_id=e.id AND f.user_id=? ")
+SORTS = {"name": "e.skey", "neu": "e.mtime DESC, e.skey", "groesse": "e.size DESC, e.skey", "typ": "e.ext, e.skey"}
+
+
+def shape(r):
+    r["is_dir"], r["project"], r["favorite"] = bool(r["is_dir"]), bool(r["project"]), bool(r["favorite"])
+    t = re.sub(r"!\[[^\]]*\]\([^)]*\)|<[^>]*>|[#*_`>|]+", " ", r.pop("teaser") or "")
+    r["teaser"] = " ".join(re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", t).split())[:180]
+    cid, ck, cx, cm = (r.pop("cover_" + k) for k in ("id", "kind", "ext", "mtime"))
+    if not r["is_dir"] and r["kind"] in ("mesh", "gcode", "image", "pdf"):
+        cid, ck, cx, cm = r["id"], r["kind"], r["ext"], r["mtime"]
+    # SVG wird nicht verkleinert, sondern direkt angezeigt
+    r["cover"] = {"id": cid, "kind": ck, "v": cm, "image": f"/api/v1/files/{cid}/"
+                  f"{'raw' if cx == '.svg' else 'thumb'}?v={cm}"} if cid else None
+    return r
+
+
+def entry(eid, is_dir=None):
+    e = db.one("SELECT * FROM entries WHERE id=?", eid)
+    if not e or (is_dir is not None and bool(e["is_dir"]) != is_dir):
+        raise HTTPException(404, "nicht_gefunden")
+    return e
+
+
+def disk(e):
+    """Echter Pfad eines Eintrags; muss innerhalb der Bibliothek liegen."""
+    lib = db.one("SELECT path FROM libraries WHERE id=?", e["lib"])
+    root = os.path.realpath(lib["path"])
+    p = os.path.realpath(os.path.join(root, e["rel"]))
+    if p != root and not p.startswith(root.rstrip(os.sep) + os.sep):
+        raise HTTPException(404, "nicht_gefunden")
+    if not os.path.exists(p):
+        raise HTTPException(404, "datei_fehlt")
+    return Path(p)
+
+
+def crumbs(e):
+    out = []
+    while e:
+        out.append({"id": e["id"], "name": e["name"]})
+        e = db.one("SELECT id,name,parent FROM entries WHERE id=?", e["parent"]) if e["parent"] else None
+    return out[::-1]
+
+
+@api.get("/folders", tags=["Bibliothek"])
+def roots(user=User):
+    """Alle Bibliotheken (oberste Ebene)."""
+    rows = [shape(r) for r in db.all_(f"SELECT {FIELDS} {JOINS} WHERE e.rel='' ORDER BY e.skey", user["id"])]
+    status = {r["id"]: r["status"] for r in db.all_("SELECT id,status FROM libraries")}
+    for r in rows:
+        r["status"] = status[r["lib"]]
+    return rows
+
+
+@api.get("/folders/{eid}", tags=["Bibliothek"])
+def folder(eid: int, sort: str = "name", user=User):
+    """Inhalt eines Ordners samt Beschreibung."""
+    e = entry(eid, True)
+    scanner.refresh(e)
+    e = entry(eid, True)
+    order = SORTS.get(sort, SORTS["name"])
+    rows = [shape(r) for r in db.all_(f"SELECT {FIELDS} {JOINS} WHERE e.parent=? ORDER BY e.is_dir DESC, {order}",
+                                      user["id"], eid)]
+    me_ = shape(db.one(f"SELECT {FIELDS} {JOINS} WHERE e.id=?", user["id"], eid))
+    return {"folder": me_, "crumbs": crumbs(e), "entries": rows, "description": description(e, user)}
+
+
+@api.get("/tree", tags=["Bibliothek"])
+def tree(parent: int | None = None, user=User):
+    """Unterordner für den Verzeichnisbaum."""
+    where, args = ("e.parent=?", (parent,)) if parent else ("e.rel=''", ())
+    rows = db.all_("SELECT id,name,models,EXISTS(SELECT 1 FROM entries k WHERE k.parent=e.id AND k.is_dir=1) AS more "
+                   f"FROM entries e WHERE e.is_dir=1 AND {where} ORDER BY e.skey", *args)
+    for r in rows:
+        r["more"] = bool(r["more"])
+    return rows
+
+
+@api.get("/entries", tags=["Bibliothek"])
+def entries(q: str = "", kind: str = "", ext: str = "", favorites: bool = False, projects: bool = False,
+            under: int | None = None, sort: str = "name", page: int = 1, per_page: int = 48, user=User):
+    """Suche und Filter über alle Bibliotheken oder unterhalb eines Ordners."""
+    where, args = ["e.rel<>''"], []
+    for word in scanner.fold(q).split()[:8]:
+        where.append("e.search LIKE ? ESCAPE '\\'")
+        args.append("%" + re.sub(r"([%_\\])", r"\\\1", word) + "%")
+    for col, val in (("kind", kind), ("ext", ext)):
+        vals = [v for v in val.split(",") if v][:20]
+        if vals:
+            where.append(f"e.{col} IN ({','.join('?' * len(vals))})")
+            args += vals
+    if favorites:
+        where.append("f.entry_id IS NOT NULL")
+    if projects:
+        where.append("e.project=1")
+    if under:
+        u = entry(under, True)
+        where.append("e.lib=?")
+        args.append(u["lib"])
+        if u["rel"]:
+            where.append("substr(e.rel,1,?)=?")
+            args += [len(u["rel"]) + 1, u["rel"] + "/"]
+    per_page, page = min(max(per_page, 1), 200), max(page, 1)
+    cond = " AND ".join(where)
+    total = db.one(f"SELECT COUNT(*) AS n {JOINS} WHERE {cond}", user["id"], *args)["n"]
+    rows = db.all_(f"SELECT {FIELDS} {JOINS} WHERE {cond} ORDER BY e.is_dir DESC, {SORTS.get(sort, SORTS['name'])}, e.id "
+                   "LIMIT ? OFFSET ?", user["id"], *args, per_page, (page - 1) * per_page)
+    return {"total": total, "page": page, "per_page": per_page, "entries": [shape(r) for r in rows]}
+
+
+@api.get("/stats", tags=["Bibliothek"])
+def stats(user=User):
+    """Anzahl je Dateityp für die Filterleiste."""
+    ex = {r["ext"]: r["n"] for r in db.all_(
+        "SELECT ext,COUNT(*) AS n FROM entries WHERE is_dir=0 AND kind IN ('mesh','gcode') GROUP BY ext")}
+    kinds = {r["kind"]: r["n"] for r in db.all_("SELECT kind,COUNT(*) AS n FROM entries WHERE is_dir=0 GROUP BY kind")}
+    return {"ext": ex, "kind": kinds,
+            "projects": db.one("SELECT COUNT(*) AS n FROM entries WHERE project=1")["n"],
+            "favorites": db.one("SELECT COUNT(*) AS n FROM favorites WHERE user_id=?", user["id"])["n"]}
+
+
+@api.put("/favorites/{eid}", tags=["Bibliothek"])
+def add_favorite(eid: int, user=User):
+    entry(eid)
+    db.run("INSERT OR IGNORE INTO favorites VALUES(?,?)", user["id"], eid)
+    return {"favorite": True}
+
+
+@api.delete("/favorites/{eid}", tags=["Bibliothek"])
+def del_favorite(eid: int, user=User):
+    db.run("DELETE FROM favorites WHERE user_id=? AND entry_id=?", user["id"], eid)
+    return {"favorite": False}
+
+
+# ---------------------------------------------------------------- Beschreibung
+_md = MarkdownIt("commonmark", {"html": True, "linkify": False}).enable(["table", "strikethrough"])
+
+
+PLAIN_TAGS = set("b i em strong u s sub sup kbd br hr p center details summary code pre h1 h2 h3 h4 h5 h6 "
+                 "ul ol li table thead tbody tr td th blockquote".split())
+
+
+def safe_html(raw, local):
+    """Eingebettetes HTML: harmlose Tags ohne Attribute, Bilder mit geprüfter Adresse, alles andere fällt weg."""
+    raw = re.sub(r"<!--.*?(-->|$)|<(script|style|iframe|svg|math|template|noscript)\b.*?(</\2\s*>|$)", "", raw,
+                 flags=re.S | re.I)
+    out, pos = [], 0
+    for m in re.finditer(r"<(/?)([a-zA-Z][a-zA-Z0-9]*)((?:[^<>\"']|\"[^\"]*\"|'[^']*')*)>", raw):
+        out.append(escape(unescape(raw[pos:m.start()])))
+        pos = m.end()
+        close, tag, attrs = m[1], m[2].lower(), m[3]
+        if tag in PLAIN_TAGS:
+            out.append(f"<{close}{tag}>")
+        elif tag == "img" and not close:
+            a = {k.lower(): unescape(v1 or v2) for k, v1, v2 in
+                 re.findall(r"([a-zA-Z-]+)\s*=\s*(?:\"([^\"]*)\"|'([^']*)')", attrs)}
+            src, hit = a.get("src", ""), local(a.get("src", ""))
+            if hit and not hit["is_dir"]:
+                src = f"/api/v1/files/{hit['id']}/raw"
+            elif not src.lower().startswith("https://"):
+                continue
+            width = f' width="{a["width"]}"' if re.fullmatch(r"\d{1,4}%?", a.get("width", "")) else ""
+            out.append(f'<img src="{escape(src)}" alt="{escape(a.get("alt", ""))}" loading="lazy"{width}>')
+    out.append(escape(unescape(raw[pos:])))
+    return "".join(out)
+
+
+def render_md(text, folder_entry):
+    """Markdown zu HTML; Bilder und Links im Ordner zeigen auf die API, HTML läuft durch safe_html."""
+    env_tokens = _md.parse(text)
+
+    def local(url):
+        if re.match(r"^([a-z][a-z0-9+.-]*:|//|#|/)", url, re.I):
+            return None
+        rel = os.path.normpath(os.path.join(folder_entry["rel"], unquote(url.split("#")[0].split("?")[0])))
+        rel = rel.replace("\\", "/")
+        return db.one("SELECT id,is_dir,kind FROM entries WHERE lib=? AND rel=?", folder_entry["lib"], rel)
+
+    for block in env_tokens:
+        if block.type == "html_block":
+            block.content = safe_html(block.content, local)
+        for tok in block.children or []:
+            if tok.type == "html_inline":
+                tok.content = safe_html(tok.content, local)
+            if tok.type == "image":
+                hit = local(tok.attrGet("src") or "")
+                if hit and not hit["is_dir"]:
+                    tok.attrSet("src", f"/api/v1/files/{hit['id']}/raw")
+                tok.attrSet("loading", "lazy")
+            elif tok.type == "link_open":
+                hit = local(tok.attrGet("href") or "")
+                if hit:
+                    tok.attrSet("href", f"#/o/{hit['id']}" if hit["is_dir"] else f"/api/v1/files/{hit['id']}/raw")
+                elif not (tok.attrGet("href") or "").startswith("#"):
+                    tok.attrSet("target", "_blank")
+                    tok.attrSet("rel", "noopener noreferrer")
+    return _md.renderer.render(env_tokens, _md.options, {})
+
+
+def description(e, user):
+    path = db.one("SELECT path FROM libraries WHERE id=?", e["lib"])["path"]
+    folder_path = os.path.join(path, e["rel"]) if e["rel"] else path
+    writable = os.access(folder_path, os.W_OK)
+    out = {"file": None, "text": "", "html": "", "version": "", "can_edit": bool(user["can_write"] and writable),
+           "read_only": not writable}
+    md = db.one("SELECT * FROM entries WHERE id=?", e["desc_id"]) if e["desc_id"] else None
+    if md:
+        try:
+            raw = disk(md).read_bytes()
+        except (OSError, HTTPException):
+            return out
+        if len(raw) > 1_000_000:
+            out["can_edit"] = False
+        text = scanner.read_text(disk(md), 1_000_000)
+        out.update(file=md["name"], text=text, html=render_md(text, e), version=hashlib.sha256(raw).hexdigest()[:16])
+    return out
+
+
+class DescriptionBody(BaseModel):
+    text: str = Field(max_length=900_000)
+    version: str = Field("", description="Fassung, die bearbeitet wurde; leer beim Neuanlegen")
+
+
+@api.put("/folders/{eid}/description", tags=["Bibliothek"])
+def save_description(eid: int, body: DescriptionBody, user=User):
+    """Schreibt die Beschreibung in die md-Datei des Ordners. Die vorige Fassung landet in /data/sicherungen."""
+    if not user["can_write"]:
+        raise HTTPException(403, "keine_schreibrechte")
+    with scanner.lock:
+        e = entry(eid, True)
+        folder_path = disk(e)
+        md = entry(e["desc_id"]) if e["desc_id"] else None
+        target = disk(md) if md else folder_path / db.settings()["desc_name"]
+        old = target.read_bytes() if target.exists() else None
+        if (hashlib.sha256(old).hexdigest()[:16] if old is not None else "") != body.version:
+            raise HTTPException(409, "inzwischen_geaendert")
+        text = body.text.replace("\r\n", "\n")
+        if old is not None and b"\r\n" in old:
+            text = text.replace("\n", "\r\n")
+        try:
+            if old:
+                keep = db.DATA / "sicherungen"
+                keep.mkdir(exist_ok=True)
+                (keep / f"{eid}_{time.strftime('%Y%m%d-%H%M%S')}_{target.name}").write_bytes(old)
+            fd, tmp = tempfile.mkstemp(prefix=".stl-copilot-", dir=target.parent)
+            try:
+                with os.fdopen(fd, "wb") as f:
+                    f.write(text.encode("utf-8"))
+                os.chmod(tmp, target.stat().st_mode & 0o777 if old is not None else 0o664)
+                os.replace(tmp, target)
+            except BaseException:
+                Path(tmp).unlink(missing_ok=True)
+                raise
+        except OSError as err:
+            logging.getLogger("stl-copilot").warning("Schreiben fehlgeschlagen: %s", err)
+            raise HTTPException(403, "ordner_schreibgeschuetzt")
+        lib = db.one("SELECT * FROM libraries WHERE id=?", e["lib"])
+        scanner._walk(lib, e["rel"], False)
+        db.run("UPDATE entries SET desc_mtime=NULL WHERE id=?", eid)  # Suchtext sicher neu einlesen
+        scanner._aggregate(lib)
+        return description(entry(eid), user)
+
+
+class Markdown(BaseModel):
+    text: str = Field(max_length=900_000)
+
+
+@api.post("/folders/{eid}/render", tags=["Bibliothek"])
+def render_preview(eid: int, body: Markdown, user=User):
+    return {"html": render_md(body.text, entry(eid, True))}
+
+
+# ---------------------------------------------------------------- Dateien
+def send_file(path, name, inline=False, cache=None):
+    mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
+    safe = mime.startswith(("image/", "video/", "audio/")) or mime == "application/pdf"
+    r = FileResponse(path, media_type=mime if safe or not inline else "text/plain; charset=utf-8", filename=name,
+                     content_disposition_type="inline" if inline else "attachment")
+    # PDF braucht den eingebauten Betrachter, alles andere bekommt eine Sandbox (SVG könnte Skripte enthalten)
+    r.headers["Content-Security-Policy"] = ("frame-ancestors 'self'" if mime == "application/pdf"
+                                            else "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+    if cache:
+        r.headers["Cache-Control"] = cache
+    return r
+
+
+INLINE = ("image", "pdf", "video", "audio", "text", "markdown")
+
+
+@api.get("/files/{eid}/raw", tags=["Dateien"])
+def raw(eid: int, user=User):
+    """Datei zum Anzeigen im Browser; unterstützt Teilabrufe für Video."""
+    e = entry(eid, False)
+    return send_file(disk(e), e["name"], inline=e["kind"] in INLINE, cache="private, no-cache")
+
+
+@api.get("/files/{eid}/download", tags=["Dateien"])
+def download(eid: int, user=User):
+    e = entry(eid, False)
+    return send_file(disk(e), e["name"])
+
+
+def cached_file(path, mime, binary=False):
+    r = FileResponse(path, media_type=mime)
+    r.headers["Cache-Control"] = "private, max-age=31536000, immutable"
+    return r
+
+
+@api.get("/files/{eid}/thumb", tags=["Dateien"])
+def thumb(eid: int, v: int = 0, user=User):
+    """Vorschaubild. `v` ist der Zeitstempel der Datei und dient nur dem Zwischenspeicher des Browsers."""
+    e = entry(eid, False)
+    try:
+        p = previews.thumbnail(disk(e), e)
+    except (previews.NoPreview, previews.TooBig) as err:
+        raise HTTPException(415, str(err))
+    return cached_file(p, "image/png" if p.suffix == ".png" else "image/webp")
+
+
+@api.get("/files/{eid}/geometry", tags=["Dateien"])
+def geometry(eid: int, full: bool = False, v: int = 0, user=User):
+    """3D-Daten im Format DRM1 (siehe app/mesh.py): vereinfacht oder in voller Auflösung."""
+    e = entry(eid, False)
+    try:
+        return cached_file(previews.geometry(disk(e), e, full), "application/octet-stream")
+    except (previews.NoPreview, previews.TooBig) as err:
+        raise HTTPException(415, str(err))
+
+
+@api.get("/files/{eid}/text", tags=["Dateien"])
+def text(eid: int, user=User):
+    e = entry(eid, False)
+    if e["kind"] not in ("text", "markdown"):
+        raise HTTPException(415, "Keine Textdatei")
+    t = scanner.read_text(disk(e), 300_000)
+    parent = entry(e["parent"])
+    return {"text": t, "cut": e["size"] > 300_000, "html": render_md(t, parent) if e["kind"] == "markdown" else None}
+
+
+@api.get("/files/{eid}/archive", tags=["Dateien"])
+def archive(eid: int, user=User):
+    e = entry(eid, False)
+    if e["kind"] != "archive":
+        raise HTTPException(415, "Kein Archiv")
+    try:
+        with zipfile.ZipFile(disk(e)) as z:
+            items = [i for i in z.infolist() if not i.is_dir()]
+    except (zipfile.BadZipFile, OSError):
+        raise HTTPException(415, "Datei ist beschädigt oder wird nicht unterstützt")
+    return {"total": len(items), "items": [{"name": i.filename, "size": i.file_size} for i in items[:500]]}
+
+
+class _Pipe(io.RawIOBase):
+    def __init__(self):
+        self.buf = bytearray()
+
+    def writable(self):
+        return True
+
+    def write(self, b):
+        self.buf += b
+        return len(b)
+
+    def take(self):
+        out = bytes(self.buf)
+        self.buf.clear()
+        return out
+
+
+def zip_stream(files):
+    pipe = _Pipe()
+    with zipfile.ZipFile(pipe, "w", zipfile.ZIP_STORED, allowZip64=True, strict_timestamps=False) as z:
+        for path, name in files:
+            try:
+                src = open(path, "rb")
+            except OSError:
+                continue
+            with src:
+                info = zipfile.ZipInfo.from_file(path, name, strict_timestamps=False)
+                with z.open(info, "w", force_zip64=True) as dst:
+                    while chunk := src.read(1 << 20):
+                        dst.write(chunk)
+                        yield pipe.take()
+    yield pipe.take()
+
+
+@api.get("/folders/{eid}/download", tags=["Dateien"])
+def download_folder(eid: int, user=User):
+    """Ganzer Ordner als ZIP, ohne Zwischenspeichern auf der Festplatte."""
+    e = entry(eid, True)
+    root = disk(e)
+    skip = len(e["rel"]) + 1 if e["rel"] else 0
+    lib_root = db.one("SELECT path FROM libraries WHERE id=?", e["lib"])["path"]
+    rows = db.all_("SELECT rel FROM entries WHERE lib=? AND is_dir=0 AND substr(rel,1,?)=? ORDER BY rel",
+                   e["lib"], skip, e["rel"] + "/" if skip else "")
+    real_root = os.path.realpath(root)
+    files = []
+    for r in rows:
+        p = os.path.join(lib_root, r["rel"])
+        if os.path.realpath(p).startswith(real_root):
+            files.append((p, f"{e['name']}/{r['rel'][skip:]}"))
+    name = quote(e["name"] + ".zip")
+    return StreamingResponse(zip_stream(files), media_type="application/zip",
+                             headers={"Content-Disposition": f"attachment; filename*=UTF-8''{name}"})
+
+
+# ---------------------------------------------------------------- Slicer
+def base_url(request):
+    return (db.settings()["public_url"] or str(request.base_url)).rstrip("/")
+
+
+def sign(eid, fmt, exp):
+    key = json.loads(db.one("SELECT value FROM settings WHERE key='secret'")["value"])
+    return hmac.new(key.encode(), f"{eid}|{fmt}|{exp}".encode(), hashlib.sha256).hexdigest()[:32]
+
+
+class SlicerBody(BaseModel):
+    slicer: Literal["bambu", "orca"]
+
+
+@api.post("/files/{eid}/slicer", tags=["Dateien"])
+def slicer_link(eid: int, body: SlicerBody, request: Request, user=User):
+    """Link zum Öffnen im Slicer. Der Slicer hat keine Anmeldung, deshalb gilt der Datei-Link nur 15 Minuten."""
+    e = entry(eid, False)
+    if e["kind"] not in ("mesh", "gcode") or e["ext"] == ".glb":
+        raise HTTPException(415, "Dieses Format kann der Slicer nicht öffnen")
+    path = disk(e)
+    fmt, name = "orig", e["name"]
+    if body.slicer == "bambu" and e["kind"] == "mesh" and e["ext"] != ".3mf":
+        fmt, name = "3mf", Path(e["name"]).stem + ".3mf"
+        try:
+            previews.as_3mf(path, e)  # jetzt umwandeln, damit der Slicer nicht warten muss
+        except (previews.NoPreview, previews.TooBig) as err:
+            raise HTTPException(415, str(err))
+    elif body.slicer == "bambu" and not e["ext"].endswith(".3mf"):
+        raise HTTPException(415, "bambu_gcode")
+    # Leerzeichen und Sonderzeichen im Namen machen den Slicern beim Speichern Probleme
+    name = re.sub(r"[^\w.\-()+äöüÄÖÜß]+", "_", name)
+    exp = int(time.time()) + 900
+    url = f"{base_url(request)}/dl/{exp}/{sign(eid, fmt, exp)}/{eid}/{fmt}/{quote(name)}"
+    scheme = "bambustudio" if body.slicer == "bambu" else "orcaslicer"
+    return {"url": url, "open": f"{scheme}://open?file={quote(url, safe='')}"}
+
+
+@app.api_route("/dl/{exp}/{sig}/{eid}/{fmt}/{name}", methods=["GET", "HEAD"], include_in_schema=False)
+def signed_download(exp: int, sig: str, eid: int, fmt: str, name: str):
+    if exp < time.time() or not hmac.compare_digest(sig.encode(), sign(eid, fmt, exp).encode()):
+        raise HTTPException(403, "Link ist abgelaufen")
+    e = entry(eid, False)
+    path = disk(e)
+    if fmt == "3mf":
+        path = previews.as_3mf(path, e)
+    return send_file(path, name)
+
+
+# ---------------------------------------------------------------- Oberfläche
+app.include_router(api)
+
+
+@app.get("/api/{rest:path}", include_in_schema=False)
+def no_api(rest: str):
+    return JSONResponse({"detail": "nicht_gefunden"}, 404)
+
+
+@app.get("/{name:path}", include_in_schema=False)
+def static(name: str):
+    p = (STATIC / (name or "index.html")).resolve()
+    if STATIC.resolve() not in p.parents or not p.is_file():
+        raise HTTPException(404, "nicht_gefunden")
+    return FileResponse(p)
