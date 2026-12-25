@@ -1,0 +1,56 @@
+name: STL-Copilot Image
+
+on:
+  push:
+    branches: [main]
+    paths: ["STL-Copilot/**", ".github/workflows/stl-copilot.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stl-copilot-image
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      packages: write
+    defaults:
+      run:
+        working-directory: STL-Copilot
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Tests
+        run: |
+          pip install -q -r requirements.txt pytest httpx
+          python -m pytest -q tests
+      - name: Version lesen
+        id: v
+        run: echo "version=$(sed -n 's/^VERSION = "\(.*\)"/\1/p' app/__init__.py)" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v7
+        with:
+          context: STL-Copilot
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ghcr.io/ossilampe/stl-copilot:${{ steps.v.outputs.version }}
+            ghcr.io/ossilampe/stl-copilot:latest
+          labels: |
+            org.opencontainers.image.title=STL-Copilot
+            org.opencontainers.image.description=3D-Druck-Sammlung im Browser
+            org.opencontainers.image.source=https://github.com/ossilampe/Docker
+            org.opencontainers.image.version=${{ steps.v.outputs.version }}

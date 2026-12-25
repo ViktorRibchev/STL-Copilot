@@ -7,7 +7,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY app ./app
 RUN printf '#!/bin/sh\ncd /srv && exec python -m app.verwaltung "$@"\n' > /usr/local/bin/verwaltung \
     && chmod 755 /usr/local/bin/verwaltung
-RUN python -m compileall -q app && mkdir -p /data /bibliotheken && chown 1000:1000 /data
+RUN python -m compileall -q app && mkdir -p /data /bibliotheken && chmod 1777 /data
 ENV DATA_DIR=/data LIBRARY_ROOT=/bibliotheken PYTHONUNBUFFERED=1 OPENBLAS_NUM_THREADS=2
 USER 1000:1000
 EXPOSE 8080

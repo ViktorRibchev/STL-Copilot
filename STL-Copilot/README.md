@@ -148,16 +148,7 @@ Beim Anklicken kommen alle Einzelheiten dazu: Menge je Filament, Platten mit Bil
 
 Getestet ist STL-Copilot auf einem UGREEN-NAS mit Intel-/AMD-Prozessor (x86-64).
 
-### 1. Dateien holen
-
-```bash
-git clone https://github.com/ossilampe/Docker.git
-cd Docker/STL-Copilot
-```
-
-Ohne git: auf GitHub **Code → Download ZIP** wählen, entpacken und den Ordner `STL-Copilot` auf den Server kopieren.
-
-### 2. Benutzernummer herausfinden
+### 1. Benutzernummer herausfinden
 
 Der Container soll mit dem Benutzer laufen, dem deine Dateien gehören:
 
@@ -167,43 +158,42 @@ id
 
 Die Ausgabe enthält zum Beispiel `uid=1000` und `gid=10`. Daraus wird im nächsten Schritt `user: "1000:10"`.
 
-### 3. docker-compose.yml anpassen
+### 2. docker-compose.yml anlegen
 
-Passe `user` und die Ordner unter `volumes` an:
+Mehr als diese eine Datei brauchst du nicht. Passe `user` und den Ordner unter `volumes` an:
 
 ```yaml
 services:
   stl-copilot:
-    build: .
-    image: stl-copilot:1.5.2
+    image: ghcr.io/ossilampe/stl-copilot:latest
     container_name: stl-copilot
     restart: unless-stopped
-    user: "1000:1000"              # Benutzer- und Gruppennummer aus Schritt 2
+    user: "1000:1000"              # Benutzer- und Gruppennummer aus Schritt 1
     ports:
       - "8095:8080"                # links der Port, unter dem du die Seite öffnest
     environment:
       TZ: Europe/Berlin
     volumes:
-      - ./daten:/data              # Datenbank und Vorschauen
+      - daten:/data                # Datenbank und Vorschauen
       # links der Ordner auf dem Server, rechts der Name in STL-Copilot
       - /pfad/zu/3D-Druck:/bibliotheken/3D-Druck
       # weitere Ordner, ":ro" bedeutet schreibgeschützt
       # - /pfad/zu/Archiv:/bibliotheken/Archiv:ro
+
+volumes:
+  daten:
+    name: stl-copilot-daten
 ```
 
-### 4. Datenordner anlegen und starten
-
-Setze bei `chown` dieselben Nummern ein wie bei `user`:
+### 3. Starten
 
 ```bash
-mkdir -p daten
-sudo chown 1000:1000 daten
-docker compose up -d --build
+docker compose up -d
 ```
 
-Beim ersten Mal wird das Image gebaut, das dauert einige Minuten.
+Docker lädt das fertige Image der neuesten Version selbst herunter. Auf einem NAS kannst du den Text auch in der Docker-Oberfläche als neues Projekt einfügen.
 
-### 5. Ersten Zugang anlegen
+### 4. Ersten Zugang anlegen
 
 Öffne `http://<adresse-des-servers>:8095` und lege deinen Zugang an.
 
@@ -253,22 +243,24 @@ Vor jeden Befehl gehört `docker exec -it stl-copilot`. Namen mit Leerzeichen se
 
 ## Aktualisieren und sichern
 
-**Aktualisieren:** Sichere vorher deine angepasste `docker-compose.yml`, denn die neue Fassung kann eine geänderte enthalten.
+**Aktualisieren:** Deine Einstellungen und Benutzer bleiben erhalten.
 
 ```bash
-git pull
-docker compose up -d --build
+docker compose pull
+docker compose up -d
 ```
 
-**Sichern:** Container stoppen, den Ordner `daten` kopieren, wieder starten.
+Möchtest du bei einer festen Version bleiben, schreibe statt `latest` zum Beispiel `1.5.2`.
+
+**Sichern:** Container stoppen, die Daten in eine Datei packen, wieder starten.
 
 ```bash
 docker compose stop
-sudo cp -a daten daten-sicherung
+docker run --rm -v stl-copilot-daten:/data:ro -v "$PWD":/ziel alpine tar czf /ziel/stl-copilot-daten.tar.gz -C /data .
 docker compose start
 ```
 
-In `daten` liegen Datenbank, Vorschauen und die alten Fassungen deiner Beschreibungen. Der Unterordner `daten/cache` darf jederzeit weg, die Vorschauen werden dann neu erzeugt.
+In den Daten liegen Datenbank, Vorschauen und die alten Fassungen deiner Beschreibungen.
 
 ## Einstellungen im Container
 
@@ -311,7 +303,7 @@ Benutzer, Bibliotheken und Tokens lassen sich nur im Browser verwalten, nicht mi
 
 | Problem | Lösung |
 |---|---|
-| Container startet nicht, „unable to open database file“ | Der Ordner `daten` gehört nicht dem Benutzer aus `user`. Schritt 4 wiederholen. |
+| Container startet nicht, „unable to open database file“ | Die Daten gehören einem anderen Benutzer, zum Beispiel weil `user` später geändert wurde. Trage die ursprüngliche Nummer wieder ein. |
 | Beschreibung lässt sich nicht speichern | Der Benutzer aus `user` darf in den Ordner nicht schreiben, oder er ist mit `:ro` eingebunden. |
 | Neue Dateien fehlen | Oben auf das Pfeil-Symbol klicken, dann wird neu eingelesen. |
 | Vorschau lädt lange | Beim ersten Mal werden die 3D-Daten vorbereitet, danach geht es schnell. |
@@ -324,6 +316,8 @@ Meldungen des Containers zeigt `docker logs stl-copilot`.
 ## Für Entwickler
 
 Python mit FastAPI und SQLite, die Oberfläche ist reines JavaScript mit three.js und braucht keinen Build-Schritt.
+
+Image selbst bauen: `docker build -t stl-copilot .`
 
 ```bash
 pip install -r requirements.txt pytest httpx

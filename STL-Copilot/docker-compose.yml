@@ -1,7 +1,6 @@
 services:
   stl-copilot:
-    build: .
-    image: stl-copilot:1.5.2
+    image: ghcr.io/ossilampe/stl-copilot:latest
     container_name: stl-copilot
     restart: unless-stopped
     # Benutzer und Gruppe, denen die Dateien gehören ("id" auf dem Server zeigt die Nummern).
@@ -15,8 +14,12 @@ services:
       # TRUSTED_PROXY: "172.18.0.1"
     volumes:
       # Datenbank, Vorschauen und Sicherungen der Beschreibungen
-      - ./daten:/data
+      - daten:/data
       # Beliebig viele Ordner einbinden: links der Pfad auf dem Server, rechts der Name.
       # ":ro" am Ende bindet einen Ordner schreibgeschützt ein.
       - /pfad/zu/3D-Druck:/bibliotheken/3D-Druck
       # - /pfad/zu/Archiv:/bibliotheken/Archiv:ro
+
+volumes:
+  daten:
+    name: stl-copilot-daten
