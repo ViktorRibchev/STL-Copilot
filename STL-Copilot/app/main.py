@@ -23,7 +23,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from markdown_it import MarkdownIt
 from pydantic import BaseModel, Field
 
-from . import NAME, VERSION, auth, db, origin, previews, printinfo, scanner, update
+from . import NAME, VERSION, auth, db, makerworld, origin, previews, printinfo, scanner, update
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 LIB_ROOT = Path(os.environ.get("LIBRARY_ROOT", "/bibliotheken"))
@@ -44,6 +44,7 @@ async def lifespan(_app):
     stop = threading.Event()
     t = threading.Thread(target=scanner.loop, args=(stop,), daemon=True)
     t.start()
+    threading.Thread(target=makerworld.daily, args=(stop, add_description), daemon=True).start()
     yield
     stop.set()
     scanner.wake.set()
@@ -399,7 +400,8 @@ def scan_now(user=User):
 # ---------------------------------------------------------------- Bibliothek
 FIELDS = ("e.id,e.parent,e.lib,e.name,e.rel,e.is_dir,e.kind,e.ext,e.size,e.mtime,e.files,e.models,e.project,"
           "substr(e.descr,1,400) AS teaser, c.id AS cover_id, c.kind AS cover_kind, c.ext AS cover_ext, c.mtime AS cover_mtime, "
-          "f.entry_id IS NOT NULL AS favorite, p.short AS print")
+          "f.entry_id IS NOT NULL AS favorite, p.short AS print, "
+          f"EXISTS(SELECT 1 FROM mw_links w WHERE e.is_dir=1 AND w.lib=e.lib AND w.rel=e.rel AND w.state IN {makerworld.LINKED}) AS published")
 JOINS = ("FROM entries e LEFT JOIN entries c ON c.id=e.cover "
          "LEFT JOIN print_info p ON p.entry_id=e.id AND p.mtime=e.mtime AND p.size=e.size "
          "LEFT JOIN favorites f ON f.entry_id=e.id AND f.user_id=? ")
@@ -407,7 +409,8 @@ SORTS = {"name": "e.skey", "neu": "e.mtime DESC, e.skey", "groesse": "e.size DES
 
 
 def shape(r):
-    r["is_dir"], r["project"], r["favorite"] = bool(r["is_dir"]), bool(r["project"]), bool(r["favorite"])
+    for k in ("is_dir", "project", "favorite", "published"):
+        r[k] = bool(r[k])
     if r["print"] is None:
         # noch nicht ausgewertet: die Oberfläche fragt dann einzeln nach
         r["print_pending"] = r["ext"] in printinfo.EXTS and r["size"] > 0
@@ -472,7 +475,8 @@ def folder(eid: int, sort: str = "name", user=User):
     rows = [shape(r) for r in db.all_(f"SELECT {FIELDS} {JOINS} WHERE e.parent=? ORDER BY e.is_dir DESC, {order}",
                                       user["id"], eid)]
     me_ = shape(db.one(f"SELECT {FIELDS} {JOINS} WHERE e.id=?", user["id"], eid))
-    return {"folder": me_, "crumbs": crumbs(e), "entries": rows, "description": description(e, user)}
+    return {"folder": me_, "crumbs": crumbs(e), "entries": rows, "description": description(e, user),
+            "makerworld": folder_models(e), "origin": origin_of(e, user)}
 
 
 @api.get("/tree", tags=["Bibliothek"])
@@ -488,7 +492,7 @@ def tree(parent: int | None = None, user=User):
 
 @api.get("/entries", tags=["Bibliothek"])
 def entries(q: str = "", kind: str = "", ext: str = "", favorites: bool = False, projects: bool = False,
-            under: int | None = None, sort: str = "name", page: int = 1, per_page: int = 48, user=User):
+            published: bool | None = None, under: int | None = None, sort: str = "name", page: int = 1, per_page: int = 48, user=User):
     """Suche und Filter über alle Bibliotheken oder unterhalb eines Ordners."""
     where, args = ["e.rel<>''"], []
     for word in scanner.fold(q).split()[:8]:
@@ -503,6 +507,9 @@ def entries(q: str = "", kind: str = "", ext: str = "", favorites: bool = False,
         where.append("f.entry_id IS NOT NULL")
     if projects:
         where.append("e.project=1")
+    if published is not None:
+        where.append(f"{'' if published else 'NOT '}EXISTS(SELECT 1 FROM mw_links w WHERE w.lib=e.lib AND w.rel=e.rel "
+                     f"AND w.state IN {makerworld.LINKED})")
     if under:
         u = entry(under, True)
         where.append("e.lib=?")
@@ -515,7 +522,8 @@ def entries(q: str = "", kind: str = "", ext: str = "", favorites: bool = False,
     total = db.one(f"SELECT COUNT(*) AS n {JOINS} WHERE {cond}", user["id"], *args)["n"]
     rows = db.all_(f"SELECT {FIELDS} {JOINS} WHERE {cond} ORDER BY e.is_dir DESC, {SORTS.get(sort, SORTS['name'])}, e.id "
                    "LIMIT ? OFFSET ?", user["id"], *args, per_page, (page - 1) * per_page)
-    return {"total": total, "page": page, "per_page": per_page, "entries": [shape(r) for r in rows]}
+    return {"total": total, "page": page, "per_page": per_page, "entries": [shape(r) for r in rows],
+            "makerworld": bool(makerworld.config()["uid"])}
 
 
 @api.get("/stats", tags=["Bibliothek"])
@@ -631,6 +639,45 @@ class DescriptionBody(BaseModel):
     version: str = Field("", description="Fassung, die bearbeitet wurde; leer beim Neuanlegen")
 
 
+def write_description(eid, target, old, text):
+    """Schreibt die md-Datei in einem Rutsch und liest den Ordner neu ein. Nur mit scanner.lock aufrufen."""
+    text = text.replace("\r\n", "\n")
+    if old is not None and b"\r\n" in old:
+        text = text.replace("\n", "\r\n")
+    try:
+        if old:
+            keep = db.DATA / "sicherungen"
+            keep.mkdir(exist_ok=True)
+            (keep / f"{eid}_{time.strftime('%Y%m%d-%H%M%S')}_{target.name}").write_bytes(old)
+        fd, tmp = tempfile.mkstemp(prefix=".stl-copilot-", dir=target.parent)
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(text.encode("utf-8"))
+            os.chmod(tmp, target.stat().st_mode & 0o777 if old is not None else 0o664)
+            os.replace(tmp, target)
+        except BaseException:
+            Path(tmp).unlink(missing_ok=True)
+            raise
+    except OSError as err:
+        logging.getLogger("stl-copilot").warning("Schreiben fehlgeschlagen: %s", err)
+        raise HTTPException(403, "ordner_schreibgeschuetzt")
+    e = entry(eid, True)
+    lib = db.one("SELECT * FROM libraries WHERE id=?", e["lib"])
+    scanner._walk(lib, e["rel"], False)
+    db.run("UPDATE entries SET desc_mtime=NULL WHERE id=?", eid)  # Suchtext sicher neu einlesen
+    scanner._aggregate(lib)
+
+
+def add_description(eid, text):
+    """Neue Beschreibung anlegen, nie eine vorhandene überschreiben."""
+    with scanner.lock:
+        e = entry(eid, True)
+        target = disk(e) / db.settings()["desc_name"]
+        if e["desc_id"] or target.exists():
+            raise HTTPException(409, "beschreibung_vorhanden")
+        write_description(eid, target, None, text)
+
+
 @api.put("/folders/{eid}/description", tags=["Bibliothek"])
 def save_description(eid: int, body: DescriptionBody, user=User):
     """Schreibt die Beschreibung in die md-Datei des Ordners. Die vorige Fassung landet in /data/sicherungen."""
@@ -644,30 +691,7 @@ def save_description(eid: int, body: DescriptionBody, user=User):
         old = target.read_bytes() if target.exists() else None
         if (hashlib.sha256(old).hexdigest()[:16] if old is not None else "") != body.version:
             raise HTTPException(409, "inzwischen_geaendert")
-        text = body.text.replace("\r\n", "\n")
-        if old is not None and b"\r\n" in old:
-            text = text.replace("\n", "\r\n")
-        try:
-            if old:
-                keep = db.DATA / "sicherungen"
-                keep.mkdir(exist_ok=True)
-                (keep / f"{eid}_{time.strftime('%Y%m%d-%H%M%S')}_{target.name}").write_bytes(old)
-            fd, tmp = tempfile.mkstemp(prefix=".stl-copilot-", dir=target.parent)
-            try:
-                with os.fdopen(fd, "wb") as f:
-                    f.write(text.encode("utf-8"))
-                os.chmod(tmp, target.stat().st_mode & 0o777 if old is not None else 0o664)
-                os.replace(tmp, target)
-            except BaseException:
-                Path(tmp).unlink(missing_ok=True)
-                raise
-        except OSError as err:
-            logging.getLogger("stl-copilot").warning("Schreiben fehlgeschlagen: %s", err)
-            raise HTTPException(403, "ordner_schreibgeschuetzt")
-        lib = db.one("SELECT * FROM libraries WHERE id=?", e["lib"])
-        scanner._walk(lib, e["rel"], False)
-        db.run("UPDATE entries SET desc_mtime=NULL WHERE id=?", eid)  # Suchtext sicher neu einlesen
-        scanner._aggregate(lib)
+        write_description(eid, target, old, body.text)
         return description(entry(eid), user)
 
 
@@ -744,6 +768,83 @@ def print_info(eid: int, user=User):
     e = entry(eid, False)
     info = printinfo.get(disk(e), e)
     return {"print": info, "short": printinfo.short(info)}
+
+
+# ---------------------------------------------------------------- MakerWorld
+class MakerWorldBody(BaseModel):
+    account: str = Field("", max_length=300, description="Kontonummer oder Link zu einem eigenen Modell; leer entfernt das Konto")
+    auto_md: bool = Field(False, description="Fehlende Beschreibungen als md-Datei im Projektordner anlegen")
+
+
+class ModelLink(BaseModel):
+    model: int
+    link: bool = True
+
+
+def folder_models(e):
+    if not e["rel"] or not makerworld.config()["uid"]:
+        return None
+    return {"models": makerworld.of_folder(e), "maybe": makerworld.of_folder(e, "('vielleicht')"),
+            "checked": bool(makerworld.state["finished"] or db.one("SELECT 1 FROM mw_models"))}
+
+
+@api.get("/makerworld", tags=["MakerWorld"])
+def makerworld_state(user=User):
+    """Eingetragenes Konto, Stand des Abgleichs und alle veröffentlichten Modelle mit ihren Ordnern."""
+    conf = makerworld.config()
+    return {**conf, "state": makerworld.state, "models": makerworld.overview(),
+            "guess": makerworld.guess_account() if user["role"] == "admin" and not conf["uid"] else None}
+
+
+@api.put("/makerworld", tags=["MakerWorld"])
+def makerworld_account(body: MakerWorldBody, user=Admin):
+    """Konto eintragen und abgleichen. Es werden nur öffentliche Angaben gelesen, ein Passwort ist nicht nötig."""
+    conf = makerworld.config()
+    try:
+        if not body.account.strip():
+            uid, name = None, None
+        elif body.account.strip() == str(conf["uid"]):
+            uid, name = conf["uid"], conf["name"]
+        else:
+            uid, name = makerworld.resolve(body.account)
+    except makerworld.Refused as err:
+        raise HTTPException(400, str(err))
+    makerworld.set_account(uid, name, body.auto_md)
+    makerworld.start(add_description)
+    return makerworld_state(user)
+
+
+@api.post("/makerworld/sync", tags=["MakerWorld"])
+def makerworld_sync(user=User):
+    if not user["can_write"]:
+        raise HTTPException(403, "keine_schreibrechte")
+    makerworld.start(add_description)
+    return {"ok": True}
+
+
+@api.put("/folders/{eid}/makerworld", tags=["MakerWorld"])
+def link_model(eid: int, body: ModelLink, user=User):
+    """Ein veröffentlichtes Modell einem Ordner zuordnen oder die Zuordnung lösen."""
+    if not user["can_write"]:
+        raise HTTPException(403, "keine_schreibrechte")
+    e = entry(eid, True)
+    try:
+        makerworld.link(e, body.model, body.link)
+    except makerworld.Refused as err:
+        raise HTTPException(404, str(err))
+    return folder_models(e)
+
+
+@api.post("/folders/{eid}/makerworld/description", tags=["MakerWorld"])
+def description_from_model(eid: int, user=User):
+    """Beschreibung von MakerWorld als md-Datei anlegen, wenn der Ordner noch keine hat."""
+    if not user["can_write"]:
+        raise HTTPException(403, "keine_schreibrechte")
+    text = makerworld.text_for(entry(eid, True))
+    if not text:
+        raise HTTPException(404, "mw_unbekannt")
+    add_description(eid, text)
+    return description(entry(eid), user)
 
 
 class OriginBody(BaseModel):

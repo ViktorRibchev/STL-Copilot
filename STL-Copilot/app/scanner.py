@@ -271,12 +271,13 @@ def refresh(entry):
 
 
 def loop(stop):
-    from . import previews
+    from . import makerworld, previews
     worker = None
     while not stop.is_set():
         wake.clear()
         try:
             scan_all()
+            makerworld.match()
             previews.cleanup()
             if not (worker and worker.is_alive()):
                 worker = threading.Thread(target=previews.prepare, args=(stop,), daemon=True)

@@ -7,7 +7,7 @@ import zipfile
 from lxml import etree
 from PIL import Image
 
-from . import db, previews
+from . import db, makerworld, previews
 from .scanner import PART_DIRS, fold
 
 log = logging.getLogger("stl-copilot.herkunft")
@@ -150,6 +150,11 @@ READ = {".3mf": _from_3mf, ".gcode.3mf": _from_3mf, ".stl": _from_stl, ".step": 
         **dict.fromkeys((".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff"), _from_image)}
 
 
+def _folder_facts(folder, read):
+    """Zugeordnetes MakerWorld-Modell, sonst eine Lizenzdatei im Ordner."""
+    return makerworld.origin_of(folder) or _license_file(folder, read)
+
+
 def _license_file(folder, read):
     """Thingiverse und andere legen Lizenz und Quelle als Textdatei neben die Modelle."""
     near = db.all_("SELECT * FROM entries WHERE parent=? AND is_dir=0 AND size BETWEEN 1 AND 200000", folder["id"])
@@ -211,7 +216,7 @@ def _inherited(folder_id, read, near_only=False):
         own, lic = note(folder), {}
         if near:
             try:
-                lic = _license_file(folder, read)
+                lic = _folder_facts(folder, read)
             except OSError as err:
                 log.info("Lizenzdatei nicht lesbar: %r", err)
         if own or lic:
@@ -234,7 +239,7 @@ def get(path, entry, read):
             log.info("Keine Herkunft für %s: %r", entry["rel"], err)
     if entry["is_dir"]:
         try:
-            info = _license_file(entry, read)
+            info = _folder_facts(entry, read)
         except OSError as err:
             log.info("Lizenzdatei nicht lesbar: %r", err)
         if not info and not own:

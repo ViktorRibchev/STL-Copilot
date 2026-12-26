@@ -507,6 +507,88 @@ def test_origin(env):
     assert get("mw.3mf")["can_edit"] is False
 
 
+def test_makerworld(env, monkeypatch):
+    from app import makerworld as mw
+    c, _, halter = env
+    monkeypatch.setattr(mw, "PAUSE", 0)
+    mw.state.update(finished=None, error=None, running=False)
+    other = halter.parent / "Stiftebecher"
+    other.mkdir()
+    (other / "b.f3d").write_bytes(b"x" * 500)
+    size = (halter / "STL" / "Teil 10.stl").stat().st_size
+    html = "<h3>Info &amp; mehr</h3><p>Ein <strong>guter </strong>Halter_1<br>Zeile<a href='https://e.org/a(b)'>Link</a></p><ul><li>eins<ul><li>zwei</li></ul></li></ul><p><script>alert(1)</script><a href='javascript:x'>böse</a></p>"
+    data = {1: ("Ganz anderer Titel", [{"modelName": "Teil 10.stl", "modelSize": size}]), 2: ("Becher für Stifte", []), 3: ("Rakete", [{"modelName": "Teil 10.stl", "modelSize": 5}])}
+    calls = []
+
+    def fetch(path):
+        calls.append(path)
+        if path.startswith("/published/"):
+            return {"total": 3, "hits": [{"id": i, "title": t, "license": "BY-NC", "userLastUpdateTime": "x", "downloadCount": 7, "designCreator": {"name": "Eva"}} for i, (t, _) in data.items()]}
+        i = int(path.rsplit("/", 1)[1])
+        return {"id": i, "title": data[i][0], "license": "BY-NC", "createTime": "2026-01-02T03:04:05Z", "summary": html, "tags": ["a"],
+                "designCreator": {"uid": 4711, "name": "Eva"}, "designExtension": {"model_files": data[i][1], "design_pictures": None}}
+    monkeypatch.setattr(mw, "fetch", fetch)
+    scanner.scan_all()
+
+    def put(body):
+        r = c.put("/api/v1/makerworld", headers=H, json=body)
+        for _ in range(100):
+            if not mw.state["running"]:
+                break
+            time.sleep(0.05)
+        return r
+    assert put({"account": "@eva"}).status_code == 400 and not calls
+    before = {p: p.read_bytes() for p in halter.parent.rglob("*") if p.is_file()}
+    assert put({"account": "https://makerworld.com/de/models/1-xy#profileId-3"}).status_code == 200
+    d = c.get("/api/v1/makerworld").json()
+    assert (d["uid"], d["name"], d["state"]["error"], len(d["models"])) == (4711, "Eva", None, 3)
+    by = {m["id"]: m["folders"] for m in d["models"]}
+    assert by[1][0]["sure"] and by[1][0]["rel"] == halter.name and not by[2][0]["sure"] and by[2][0]["rel"] == "Stiftebecher" and by[3] == []
+    assert before == {p: p.read_bytes() for p in halter.parent.rglob("*") if p.is_file()}
+    pub = c.get("/api/v1/entries?projects=true&published=true").json()
+    assert [e["name"] for e in pub["entries"]] == [halter.name] and pub["entries"][0]["published"] and pub["makerworld"]
+    assert halter.name not in [e["name"] for e in c.get("/api/v1/entries?projects=true&published=false").json()["entries"]]
+    # zweiter Lauf fragt nur noch die Liste ab
+    calls.clear()
+    mw.sync()
+    assert len(calls) == 1
+    # bestätigen, Beschreibung anlegen, nie überschreiben
+    oid, hid = by[2][0]["id"], by[1][0]["id"]
+    assert c.put(f"/api/v1/folders/{oid}/makerworld", headers=H, json={"model": 2}).json()["models"][0]["title"] == "Becher für Stifte"
+    assert c.post(f"/api/v1/folders/{oid}/makerworld/description", headers=H).status_code == 200
+    text = (other / db.settings()["desc_name"]).read_text("utf-8")
+    assert "# Becher für Stifte" in text and "Ein **guter** Halter\\_1" in text and "(https://e.org/a%28b%29)" in text and "\n    - zwei" in text
+    assert "javascript" not in text and "02.01.2026" in text
+    assert c.post(f"/api/v1/folders/{hid}/makerworld/description", headers=H).status_code == 409
+    assert c.get(f"/api/v1/folders/{oid}/origin").json()["author"] == "Eva"
+    # automatisch: vorhandene bleiben, gelöschte kommen nicht wieder
+    old = (halter / "README.md").read_bytes()
+    third = halter.parent / "Dose"
+    third.mkdir()
+    (third / "dose.f3d").write_bytes(b"y" * 900)
+    data[3] = ("Rakete", [{"modelName": "dose.f3d", "modelSize": 900}])
+    db.run("DELETE FROM mw_models WHERE id=3")
+    scanner.scan_all()
+    put({"account": "4711", "auto_md": True})
+    md = third / db.settings()["desc_name"]
+    assert md.exists() and (halter / "README.md").read_bytes() == old and mw.state["written"] == 1
+    md.unlink()
+    scanner.scan_all()
+    mw.sync(main.add_description)
+    assert not md.exists()
+    # Zuordnung lösen hält auch nach dem nächsten Abgleich
+    assert c.put(f"/api/v1/folders/{hid}/makerworld", headers=H, json={"model": 1, "link": False}).json()["models"] == []
+    mw.sync()
+    assert c.get(f"/api/v1/folders/{hid}").json()["makerworld"]["models"] == []
+
+    def refuse(path):
+        raise mw.Refused("mw_abgelehnt")
+    monkeypatch.setattr(mw, "fetch", refuse)
+    mw.sync()
+    assert mw.state["error"] == "mw_abgelehnt" and len(c.get("/api/v1/makerworld").json()["models"]) == 3
+    assert put({"account": ""}).json()["models"] == [] and c.get(f"/api/v1/folders/{hid}").json()["makerworld"] is None
+
+
 def test_login_limit(env):
     c, *_ = env
     c.cookies.clear()

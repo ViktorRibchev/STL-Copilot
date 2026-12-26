@@ -4,7 +4,7 @@
 
 **Deine 3D-Druck-Sammlung im Browser.** STL-Copilot zeigt die Ordner auf deinem NAS oder Server als Projekte: mit drehbaren 3D-Vorschauen, Beschreibungen, Suche, Download und direktem Öffnen im Slicer.
 
-Version 1.5.9 · Entwickelt von [ossilampe](https://github.com/ossilampe) · Läuft in einem einzigen Docker-Container
+Version 1.6.0 · Entwickelt von [ossilampe](https://github.com/ossilampe) · Läuft in einem einzigen Docker-Container
 
 ![Projekte mit 3D-Vorschau](bilder/projekte-dunkel.png)
 
@@ -269,6 +269,12 @@ Beim nächsten Anmelden muss ein neues Passwort vergeben werden.
 
 Vor jeden Befehl gehört `docker exec -it stl-copilot`. Namen mit Leerzeichen setzt du in Anführungszeichen.
 
+## Abgleich mit MakerWorld
+
+Unter **Einstellungen → MakerWorld** lässt sich das eigene Bambu-Konto eintragen, entweder als Link zu einem eigenen Modell oder als Kontonummer. Ein Passwort ist nicht nötig, gelesen werden nur öffentliche Angaben. STL-Copilot zeigt dann bei jedem Projekt, ob es schon veröffentlicht ist, und filtert die Projekte danach. Zugeordnet wird über Dateinamen und genaue Dateigrößen, auf Wunsch auch von Hand.
+
+Fehlt einem Projekt die Beschreibung, kann STL-Copilot die von MakerWorld als md-Datei in den Ordner legen, per Knopf oder automatisch. Vorhandene Beschreibungen werden nie überschrieben. Der Abgleich läuft einmal am Tag und nur, solange ein Konto eingetragen ist.
+
 ## Aktualisieren und sichern
 
 **Aktualisieren per Knopfdruck:** Unter **Menü → Update** siehst du als Verwalter die installierte und die neueste Version und kannst sie direkt installieren. Einstellungen und Benutzer bleiben erhalten.
@@ -302,7 +308,7 @@ docker compose pull
 docker compose up -d
 ```
 
-Möchtest du bei einer festen Version bleiben, schreibe statt `latest` zum Beispiel `1.5.9`.
+Möchtest du bei einer festen Version bleiben, schreibe statt `latest` zum Beispiel `1.6.0`.
 
 **Sichern:** Container stoppen, die Daten in eine Datei packen, wieder starten.
 

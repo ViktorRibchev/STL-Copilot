@@ -22,7 +22,7 @@ function h(tag, props, ...kids) {
   el.append(...kids.flat(3).filter(x => x != null && x !== false));
   return el;
 }
-const ICONS = {
+const ICONS = { check: 'M5 12.5l4.5 4.5L19 7.5',
   folder: 'M3 6.5A1.5 1.5 0 0 1 4.5 5h4l2 2.5h9A1.5 1.5 0 0 1 21 9v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18z',
   mesh: 'M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9', gcode: 'M5 19h14M7 16h10M7 13h10M9 10h6M12 3v4M10.5 7h3',
   image: 'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15.5 9.5h.01', pdf: 'M6 3h8l4 4v14H6zM14 3v4h4M9 13h6M9 16.5h6', text: 'M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 15h6M9 18h3',
@@ -289,15 +289,52 @@ function editOrigin(e, o, done) {
   dlg.addEventListener('keydown', ev => ev.stopPropagation());
   document.body.append(dlg); dlg.showModal(); author.focus();
 }
+// Veröffentlicht auf MakerWorld? Zuordnen, lösen und die Beschreibung übernehmen
+function modelLine(f, data) {
+  const m = data.makerworld; if (!m || (!f.project && !m.models.length && !m.maybe.length)) return '';
+  const put = (model, link) => guard(async () => { data.makerworld = await api(`/folders/${f.id}/makerworld`, { method: 'PUT', body: { model, link } }); route(); });
+  const pick = guard(async () => {
+    const all = (await api('/makerworld')).models, free = all.filter(x => !x.folders.some(y => y.sure)), used = all.filter(x => x.folders.some(y => y.sure) && !m.models.some(y => y.id === x.id));
+    const group = (label, rows) => rows.length > 0 && h('optgroup', { label }, rows.map(x => h('option', { value: x.id }, x.title)));
+    const sel = h('select', null, group(t('mw_free'), free), group(t('mw_used'), used));
+    const dlg = h('dialog', { class: 'welcome', 'aria-labelledby': 'mw-h', onclose: () => dlg.remove() }, h('form', { class: 'origin-form', onsubmit: ev => { ev.preventDefault(); dlg.close(); if (sel.value) put(+sel.value, true)(); } },
+      h('h2', { id: 'mw-h' }, t('mw_assign')), h('p', { class: 'muted' }, t('mw_assign_text', f.name)), field(t('mw_model'), sel), h('div', { class: 'welcome-foot' }, h('span', null), h('div', null, h('button', { type: 'button', class: 'btn', onclick: () => dlg.close() }, t('cancel')), h('button', { class: 'btn primary' }, t('mw_assign'))))));
+    document.body.append(dlg); dlg.showModal();
+  });
+  const btn = (k, onclick, cls = '') => me.can_write && h('button', { type: 'button', class: 'btn small ' + cls, onclick }, t(k));
+  const row = (x, sure) => h('div', { class: 'mw-row' }, h('span', { class: 'tag pub' + (sure ? '' : ' maybe') }, sure ? icon('check') : '', t(sure ? 'mw_tag' : 'mw_maybe')), outLink(x.title, x.url),
+    sure && h('small', null, [x.created && t('mw_since', date(x.created)), t('mw_downloads', nf(x.downloads))].filter(Boolean).join(' · ')), h('span', { class: 'mw-tools' }, !sure && btn('mw_fits', put(x.id, true)), btn(sure ? 'mw_unlink' : 'mw_not', put(x.id, false), 'ghost')));
+  return h('section', { class: 'mw-line' }, m.models.map(x => row(x, true)), !m.models.length && m.maybe.map(x => row(x, false)),
+    !m.models.length && !m.maybe.length && h('div', { class: 'mw-row' }, h('span', { class: 'muted' }, t(m.checked ? 'mw_none' : 'mw_wait')), h('span', { class: 'mw-tools' }, m.checked && btn('mw_assign', pick))),
+    m.models.length > 0 && !data.description.file && data.description.can_edit && h('div', { class: 'mw-row' }, h('span', { class: 'muted' }, t('mw_md_text')), h('span', { class: 'mw-tools' }, btn('mw_md', guard(async () => { await api(`/folders/${f.id}/makerworld/description`, { method: 'POST' }); toast(t('saved')); route(); })))));
+}
+async function makerworldTab() {
+  const box = h('div', null), d = await api('/makerworld');
+  const draw = d => {
+    const acc = h('input', { type: 'text', maxLength: 300, value: d.uid || '', placeholder: 'https://makerworld.com/de/models/…' }), md = h('input', { type: 'checkbox', checked: d.auto_md }), s = d.state;
+    const count = f => d.models.filter(f).length, sure = x => x.folders.some(y => y.sure);
+    const line = x => h('li', null, h('div', null, outLink(x.title, x.url), h('small', null, x.folders.map((y, i) => [i ? ', ' : '', y.sure ? '' : t('mw_maybe') + ' ', h('a', { href: '#/o/' + y.id }, y.rel)]))),
+      !sure(x) && x.folders[0] && h('button', { type: 'button', class: 'btn small', onclick: guard(async () => { await api(`/folders/${x.folders[0].id}/makerworld`, { method: 'PUT', body: { model: x.id, link: true } }); draw(await api('/makerworld')); }) }, t('mw_fits')));
+    const list = (k, rows, open) => rows.length > 0 && h('details', { open }, h('summary', null, t(k), ' (' + rows.length + ')'), h('ul', { class: 'mw-list' }, rows.map(line)));
+    box.replaceChildren(...[h('p', null, t('mw_intro')),
+      !d.uid && d.guess && h('div', { class: 'notice new' }, h('span', null, t('mw_guess', d.guess)), h('button', { type: 'button', class: 'btn small', onclick: () => { acc.value = d.guess; } }, t('mw_take'))),
+      form([field(t('mw_account'), acc, t('mw_account_hint')), h('label', { class: 'check' }, md, h('span', null, t('mw_auto'), h('small', { class: 'muted' }, t('mw_auto_hint'))))], t('save'), async () => { draw(await api('/makerworld', { method: 'PUT', body: { account: acc.value.trim(), auto_md: md.checked } })); toast(t('saved')); }),
+      d.uid && h('div', { class: 'notice' + (s.error ? '' : s.running ? ' new' : ' ok'), role: 'status' }, h('strong', null, s.error ? errText(s.error) : s.running ? t('mw_running', s.done, s.total) : t('mw_result', d.models.length, count(sure))), d.name && h('span', { class: 'muted small' }, t('mw_profile'), ' ', outLink(d.name, 'https://makerworld.com/en/u/' + d.uid)), s.written > 0 && h('span', { class: 'muted small' }, t('mw_written', s.written))),
+      d.uid && !s.running && h('p', null, h('button', { type: 'button', class: 'btn', onclick: guard(async () => { await api('/makerworld/sync', { method: 'POST' }); draw(await api('/makerworld')); }) }, icon('refresh'), t('mw_again'))),
+      !s.running && list('mw_l_maybe', d.models.filter(x => !sure(x) && x.folders.length), true), !s.running && list('mw_l_open', d.models.filter(x => !x.folders.length), false), !s.running && list('mw_l_sure', d.models.filter(sure), false)].filter(Boolean));
+    if (s.running) setTimeout(async () => { if (box.isConnected && !box.contains(document.activeElement)) draw(await api('/makerworld').catch(() => d)); else if (box.isConnected) box.addEventListener('focusout', async () => draw(await api('/makerworld')), { once: true }); }, 2500);
+  };
+  draw(d); return box;
+}
 const originBtn = (e, o, done) => o.can_edit && h('button', { type: 'button', class: 'btn small', onclick: () => editOrigin(e, o, done) }, icon('edit'), t(o.own ? 'edit' : 'or_add'));
-function originLine(e) {
+function originLine(e, origin) {
   const box = h('div', { class: 'origin-line' });
   const draw = o => {
     const l = o.license, facts = [[t('or_author'), o.author], [t('license'), l && outLink(l.code || l.text, l.url)], [t('source'), o.source && outLink(o.source, o.source_url)]].filter(x => x[1]);
     box.replaceChildren(...facts.map(([k, v]) => h('span', null, h('small', null, k), ' ', v)), ...[o.folder_id && o.folder_id !== e.id && h('small', null, t('or_folder'), ' ', h('a', { href: '#/o/' + o.folder_id }, o.folder)),
       originBtn(e, o, draw)].filter(Boolean));
   };
-  api(`/folders/${e.id}/origin`).then(draw).catch(() => {}); return box;
+  draw(origin); return box;
 }
 async function originPanel(e, box, alive, o) {
   try { o ||= await api(`/files/${e.id}/origin`); } catch { return; }
@@ -339,16 +376,17 @@ function entryList(rows, showPath) {
   const link = (e, cls, ...kids) => h('a', { class: cls, href: e.is_dir ? '#/o/' + e.id : downloadUrl(e), draggable: false, onclick: open(e) }, ...kids);
   const where = e => showPath && e.rel.includes('/') ? e.rel.slice(0, e.rel.lastIndexOf('/')) : '';
   const facts = e => e.is_dir ? (e.models ? t('nmodels', e.models) : t('nfiles', e.files)) : bytes(e.size);
+  const pub = e => e.published && h('span', { class: 'tag pub' }, icon('check'), t('mw_tag'));
   if (v === 'kacheln') return h('div', { class: 'grid' }, rows.map(e => h('article', { class: 'card' + (e.is_dir ? ' dir' : '') },
     link(e, 'card-link', thumbArea(e), h('div', { class: 'card-text' }, h('h3', { title: e.name }, e.name), where(e) && h('p', { class: 'where' }, where(e)), e.is_dir && e.teaser && h('p', { class: 'teaser' }, e.teaser),
-      h('p', { class: 'facts' }, h('span', { class: 'tag' }, typeName(e)), e.status === 'fehlt' ? h('span', { class: 'bad' }, t('missing')) : facts(e)), printLine(e))),
+      h('p', { class: 'facts' }, h('span', { class: 'tag' }, typeName(e)), e.status === 'fehlt' ? h('span', { class: 'bad' }, t('missing')) : facts(e), pub(e)), printLine(e))),
     h('div', { class: 'card-tools' }, starBtn(e), quickSlice(e), downloadLink(e, true)))));
   if (v === 'details') return h('div', { class: 'rows' }, rows.map(e => h('article', { class: 'row' }, link(e, 'row-link', thumbArea(e, 'stage mini'),
     h('div', { class: 'row-text' }, h('h3', null, e.name), where(e) && h('p', { class: 'where' }, where(e)), e.teaser && h('p', { class: 'teaser' }, e.teaser),
-      h('p', { class: 'facts' }, h('span', { class: 'tag' }, typeName(e)), e.is_dir ? [h('span', null, t('nmodels', e.models)), h('span', null, t('nfiles', e.files))] : '', h('span', null, bytes(e.size)), h('span', null, date(e.mtime)), h('span', { class: 'dims' })), printLine(e))),
+      h('p', { class: 'facts' }, h('span', { class: 'tag' }, typeName(e)), e.is_dir ? [h('span', null, t('nmodels', e.models)), h('span', null, t('nfiles', e.files))] : '', h('span', null, bytes(e.size)), h('span', null, date(e.mtime)), pub(e), h('span', { class: 'dims' })), printLine(e))),
   h('div', { class: 'row-tools' }, starBtn(e), quickSlice(e), downloadLink(e, true)))));
   return h('div', { class: 'table-wrap' }, h('table', { class: 'list' }, h('thead', null, h('tr', null, h('th', null, t('name')), h('th', null, t('type')), h('th', { class: 'num' }, t('size')), h('th', { class: 'num' }, t('changed')), h('th', null))),
-    h('tbody', null, rows.map(e => h('tr', null, h('td', null, link(e, 'name', fileIcon(e), h('span', null, e.name, where(e) && h('small', null, where(e)), printLine(e)))), h('td', null, typeName(e)), h('td', { class: 'num' }, bytes(e.size)), h('td', { class: 'num' }, date(e.mtime)), h('td', { class: 'tools' }, starBtn(e), quickSlice(e), downloadLink(e, true)))))));
+    h('tbody', null, rows.map(e => h('tr', null, h('td', null, link(e, 'name', fileIcon(e), h('span', null, e.name, where(e) && h('small', null, where(e)), printLine(e)))), h('td', null, typeName(e), pub(e) && [' ', pub(e)]), h('td', { class: 'num' }, bytes(e.size)), h('td', { class: 'num' }, date(e.mtime)), h('td', { class: 'tools' }, starBtn(e), quickSlice(e), downloadLink(e, true)))))));
 }
 function viewBar(redraw, reload) {
   const views = h('div', { class: 'segment', role: 'group', 'aria-label': t('view') }, ['kacheln', 'details', 'liste'].map(v => h('button', { type: 'button', title: t('v_' + v), 'aria-label': t('v_' + v), 'aria-pressed': String(prefs.view === v), onclick: ev => {
@@ -360,11 +398,17 @@ function select(opts, value, onchange, label) { return h('select', { 'aria-label
 
 // ------------------------------------------------------------ Seiten
 let run = 0, lastHash = '';
+// Listenposition merken: je Schritt im Verlauf und je Seite, damit auch die Wegleiste oben dorthin zurückführt
+const places = new Map(); let settled = false, viaTrail = false;
+history.scrollRestoration = 'manual';
+const keepPlace = () => { if (!settled || viewer || (location.hash || '#/') !== lastHash) return; places.set(lastHash, scrollY); if (history.state?.y !== scrollY) history.replaceState({ ...history.state, y: scrollY }, ''); };
+let placeTimer; addEventListener('scroll', () => { clearTimeout(placeTimer); placeTimer = setTimeout(keepPlace, 150); }, { passive: true });
+addEventListener('click', e => { clearTimeout(placeTimer); keepPlace(); viaTrail = !!e.target.closest?.('.crumbs a'); }, true);
 async function route() {
   if (!me) return;
   const hash = location.hash || '#/';
   if (dirtyEditor && hash !== lastHash && !confirm(t('unsaved'))) { history.replaceState(null, '', lastHash); return; }
-  const same = hash === lastHash; dirtyEditor = false; lastHash = hash;
+  const same = hash === lastHash, y = history.state?.y ?? (viaTrail ? places.get(hash) : 0) ?? 0; dirtyEditor = viaTrail = settled = false; lastHash = hash;
   const id = ++run, [path, query] = hash.slice(1).split('?'), p = path.split('/').filter(Boolean), params = new URLSearchParams(query);
   if (shell.q && document.activeElement !== shell.q) shell.q.value = params.get('q') || '';
   markTree(); markKpi();
@@ -380,7 +424,7 @@ async function route() {
     else if (p[0] === 'entwickler') page = devPage();
     else page = await homePage();
     if (id !== run) return clearCards(page);
-    clearCards(main); main.replaceChildren(page); if (!same) scrollTo(0, 0);
+    clearCards(main); const stay = scrollY; main.replaceChildren(page); scrollTo(0, same ? stay : y); settled = true;
   } catch (e) { if (id === run) { clearCards(main); main.replaceChildren(h('p', { class: 'empty' }, e.message)); } }
 }
 addEventListener('hashchange', () => { if (viewer) closeViewer(true); route(); });
@@ -407,7 +451,7 @@ async function folderPage(id) {
   return h('div', null,
     h('nav', { class: 'crumbs', 'aria-label': t('path') }, h('a', { href: '#/' }, t('overview')), trail.map(c => [h('span', null, '/'), h('a', { href: '#/o/' + c.id }, c.name)])),
     h('div', { class: 'head' }, h('div', { class: 'title' }, h('h1', null, f.name), starBtn(f)), h('div', { class: 'head-tools' }, f.files ? downloadLink(f) : '', viewBar(draw, guard(async () => { data = await api(`/folders/${id}?sort=${prefs.sort}`); draw(); })))),
-    h('div', { class: 'folder' }, descriptionBox(f, data.description, data.entries), originLine(f), box));
+    h('div', { class: 'folder' }, descriptionBox(f, data.description, data.entries), modelLine(f, data), originLine(f, data.origin), box));
 }
 function descriptionBox(folder, d, entries) {
   const box = h('section', { class: 'desc' });
@@ -444,7 +488,8 @@ async function listPage(params) {
   const title = params.get('q') ? `„${params.get('q')}“` : params.get('projects') ? t('projects') : params.get('favorites') ? t('favorites') : (KPI.find(k => params.get(k[0]) === k[1])?.[2] || t(params.get('kind') || 'all'));
   const draw = () => { clearCards(box); box.replaceChildren(d.total ? entryList(d.entries, true) : h('p', { class: 'empty' }, params.get('favorites') ? t('no_favs') : t('no_hits'))); }; draw();
   const pages = Math.ceil(d.total / prefs.perPage), to = n => { const q = new URLSearchParams(params); q.set('page', n); return '#/liste?' + q; };
-  return h('div', null, h('div', { class: 'head' }, h('div', { class: 'title' }, h('h1', null, title), h('span', { class: 'muted' }, t('nhits', d.total))), viewBar(draw, guard(async () => { d = await load(); draw(); }))), box,
+  return h('div', null, h('div', { class: 'head' }, h('div', { class: 'title' }, h('h1', null, title), h('span', { class: 'muted' }, t('nhits', d.total))), viewBar(draw, guard(async () => { d = await load(); draw(); }))),
+    d.makerworld && params.get('projects') && h('nav', { class: 'segment pub-filter', 'aria-label': t('mw_tag') }, [['', 'mw_all'], ['true', 'mw_yes'], ['false', 'mw_no']].map(([v, k]) => { const q = new URLSearchParams(params); q.delete('page'); if (v) q.set('published', v); else q.delete('published'); return h('a', { href: '#/liste?' + q, 'aria-current': (params.get('published') || '') === v ? 'page' : null }, t(k)); })), box,
     pages > 1 && h('nav', { class: 'pager' }, page > 1 && h('a', { class: 'btn', href: to(page - 1) }, icon('left')), h('span', null, `${page} / ${pages}`), page < pages && h('a', { class: 'btn', href: to(page + 1) }, icon('right'))));
 }
 
@@ -520,7 +565,7 @@ async function showModel(e, pane, tools, fact, alive, none) {
 
 // ------------------------------------------------------------ Einstellungen
 async function settingsPage(tab) {
-  const tabs = [['darstellung', 'design', designTab], ['slicer', 'slicer', slicerTab], ['konto', 'account', accountTab], ['api', 'api', apiTab], ...(me.role === 'admin' ? [['bibliotheken', 'libraries', libsTab], ['benutzer', 'users', usersTab], ['system', 'sys', systemTab]] : [])];
+  const tabs = [['darstellung', 'design', designTab], ['slicer', 'slicer', slicerTab], ['konto', 'account', accountTab], ['api', 'api', apiTab], ...(me.role === 'admin' ? [['bibliotheken', 'libraries', libsTab], ['makerworld', 'mw', makerworldTab], ['benutzer', 'users', usersTab], ['system', 'sys', systemTab]] : [])];
   const cur = tabs.find(x => x[0] === tab) || tabs[0];
   return h('div', { class: 'settings' }, h('nav', { class: 'tabs', 'aria-label': t('settings') }, h('h1', null, t('settings')), tabs.map(([id, k]) => h('a', { href: '#/einstellungen/' + id, class: id === cur[0] ? 'on' : '', 'aria-current': id === cur[0] ? 'page' : null }, t(k)))), h('section', { class: 'panel' }, h('h2', null, t(cur[1])), await cur[2]()));
 }
@@ -649,7 +694,9 @@ async function updatePage(force) {
   return box;
 }
 const helpPage = () => h('div', { class: 'prose page' }, h('h1', null, t('help')), HELP[getLang()].map(([title, ps]) => [h('h2', null, title), ps.map(p => h('p', null, p))]));
-const donatePage = () => h('div', { class: 'prose page' }, h('h1', null, t('thanks_h')), h('p', null, t('thanks')), h('p', null, h('a', { class: 'btn primary', href: DONATE, target: '_blank', rel: 'noopener noreferrer' }, icon('heart'), t('thanks_go'))), h('p', { class: 'muted' }, t('thanks_note')));
+const donatePage = () => h('div', { class: 'prose page' }, h('h1', null, t('thanks_h')), h('p', null, t('thanks')), ...(onPhone ? [h('p', null, h('a', { class: 'btn primary', href: DONATE, target: '_blank', rel: 'noopener noreferrer' }, icon('heart'), t('thanks_go'))), h('p', { class: 'muted' }, t('thanks_note'))]
+  // Der PayPal-Link ist ein QR-Code-Link: am PC führt er nur zur Werbeseite für die App
+  : [h('h2', null, t('thanks_go')), h('img', { class: 'qr', src: 'paypal-qr.svg', alt: t('thanks_scan'), width: 220, height: 220 }), h('p', null, t('thanks_scan'))]));
 const devPage = () => h('div', { class: 'prose page' }, h('h1', null, t('developer')), h('p', null, t('dev_text')), h('p', null, h('a', { href: GITHUB, target: '_blank', rel: 'noopener noreferrer' }, 'github.com/ossilampe')), h('p', null, `${t('version')} ${version}`), h('p', null, h('a', { href: '/api/openapi.json', target: '_blank' }, t('api_doc'))), h('h2', null, t('licenses')), h('ul', null, ['three.js (MIT)', 'FastAPI, Starlette, Pydantic (MIT/BSD)', 'NumPy, lxml (BSD)', 'Pillow (MIT-CMU)', 'markdown-it-py (MIT)', 'pypdfium2 / PDFium (Apache-2.0/BSD)', 'cascadio / Open CASCADE (LGPL-2.1)', 'fast-simplification (MIT)', 'segno (BSD)'].map(x => h('li', null, x))));
 
 start();
