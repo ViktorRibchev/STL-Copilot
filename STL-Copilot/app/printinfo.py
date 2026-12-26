@@ -10,7 +10,7 @@ from collections import Counter
 
 from lxml import etree
 
-from . import db
+from . import db, desktop
 
 log = logging.getLogger("stl-copilot.print")
 VERSION = 1  # hochzählen, wenn sich die Auswertung ändert
@@ -302,7 +302,7 @@ def prepare(stop, roots):
                      f"AND p.v=? WHERE e.is_dir=0 AND e.size>0 AND p.entry_id IS NULL AND e.ext IN ({marks})", VERSION, *EXTS):
         if stop.is_set():
             return
-        if e["lib"] in roots:
+        if e["lib"] in roots and not desktop.cloud_only(f"{roots[e['lib']]}/{e['rel']}"):
             get(f"{roots[e['lib']]}/{e['rel']}", e)
 
 

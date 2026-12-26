@@ -113,6 +113,10 @@ const T = {
   max_model: ['Größte 3D-Datei für Vorschauen (MB)', 'Largest 3D file for previews (MB)'], public_url: ['Adresse für Slicer und QR-Code', 'Address for slicers and QR code'],
   public_url_hint: ['Leer lassen, dann gilt die Adresse aus dem Browser. Nur nötig, wenn der Slicer eine andere Adresse braucht.', 'Leave empty to use the browser address. Only needed if the slicer requires a different one.'],
   desc_name: ['Dateiname für neue Beschreibungen', 'File name for new descriptions'], warnings: ['Hinweise vom letzten Einlesen', 'Notes from the last scan'],
+  // Windows-Programm
+  this_pc: ['Nur auf diesem PC', 'On this PC only'], open_again: ['Bitte öffne STL-Copilot über das Symbol neben der Uhr oder über das Startmenü.', 'Please open STL-Copilot from the icon next to the clock or from the Start menu.'],
+  place_downloads: ['Downloads', 'Downloads'], place_documents: ['Dokumente', 'Documents'], place_desktop: ['Desktop', 'Desktop'],
+  net_path: ['Oder einen Ordner direkt eingeben', 'Or enter a folder directly'], net_hint: ['Zum Beispiel \\\\NAS\\3D-Druck für einen Ordner im Netzwerk', 'For example \\\\NAS\\3D-Print for a network folder'], net_go: ['Öffnen', 'Open'],
   // Seiten
   thanks_h: ['STL-Copilot unterstützen', 'Support STL-Copilot'],
   thanks: ['STL-Copilot ist kostenlos und ohne Werbung. Wenn es dir hilft, freue ich mich über einen Kaffee. Alle Funktionen bleiben auch ohne Spende frei.', 'STL-Copilot is free and without ads. If it helps you, I would appreciate a coffee. All features stay free without a donation.'],
@@ -133,13 +137,30 @@ const T = {
   e_bambu_gcode: ['Bambu Studio nimmt per Link nur 3MF und Modelle an, keinen reinen G-Code.', 'Via link, Bambu Studio only accepts 3MF and models, not plain G-code.'], e_nicht_lesbar: ['Der Ordner ist nicht lesbar.', 'The folder is not readable.'],
   e_netz: ['Der Server antwortet nicht.', 'The server is not responding.'], e_eingabe: ['Bitte prüfe die Eingaben.', 'Please check your input.'],
 };
+const WINDOWS = {
+  welcome_text: ['Wähle zuerst den Ordner mit deinen Druckdateien aus. STL-Copilot liest ihn dann ein. Deine Dateien bleiben, wo sie sind.', 'First choose the folder with your print files. STL-Copilot then reads it in. Your files stay where they are.'],
+  to_libs: ['Ordner auswählen', 'Choose folder'],
+  lib_text: ['Jede Bibliothek ist ein Ordner auf diesem PC, einer USB-Platte oder einem Netzlaufwerk. Du kannst beliebig viele hinzufügen.', 'Each library is a folder on this PC, a USB drive or a network drive. You can add as many as you like.'],
+  api_text: ['Mit einem Token greift ein Skript auf diesem PC auf STL-Copilot zu. Von anderen Geräten ist STL-Copilot nicht erreichbar.', 'A token lets a script on this PC access STL-Copilot. Other devices cannot reach STL-Copilot.'],
+  token_name: ['Bezeichnung, z. B. Sicherungsskript', 'Label, e.g. backup script'],
+  up_go: [v => `Setup für Version ${v} laden`, v => `Download setup for version ${v}`],
+  up_nocheck: ['Die neueste Version ließ sich nicht abfragen. Besteht eine Internetverbindung?', 'Could not check for the latest version. Is there an internet connection?'],
+  up_ready: ['Das Setup wird in deinem Browser geladen. Starte es danach mit einem Doppelklick, es ersetzt die alte Version. Einstellungen, Favoriten und Druckdateien bleiben erhalten.', 'The setup is downloaded in your browser. Then start it with a double click, it replaces the old version. Settings, favourites and print files are kept.'],
+  e_ordner_schreibgeschuetzt: ['Der Ordner lässt sich nicht beschreiben. Vielleicht ist die Datei in einem anderen Programm offen, schreibgeschützt oder Windows blockiert den Zugriff.', 'The folder is not writable. The file may be open in another program, read-only or blocked by Windows.'],
+  e_netz: ['STL-Copilot antwortet nicht. Starte das Programm noch einmal.', 'STL-Copilot is not responding. Please start the program again.'],
+};
 let lang = 'de';
 export function setLang(l) { lang = l === 'en' || l === 'de' ? l : (navigator.language || 'de').startsWith('de') ? 'de' : 'en'; document.documentElement.lang = lang; }
 export function getLang() { return lang; }
-export function t(key, ...args) { const v = T[key]?.[lang === 'de' ? 0 : 1]; return typeof v === 'function' ? v(...args) : v ?? key; }
+// Als Windows-Programm gelten eigene Texte, wo sonst von Server, NAS oder Docker die Rede ist
+let desktop = false;
+export function setDesktop(on) { desktop = on; }
+export function t(key, ...args) { const v = (desktop && WINDOWS[key] || T[key])?.[lang === 'de' ? 0 : 1]; return typeof v === 'function' ? v(...args) : v ?? key; }
 export function errText(code) { return T['e_' + code] ? t('e_' + code) : String(code); }
 
-export const HELP = {
+export const helpTexts = () => desktop ? [...HELP[lang].filter((_, i) => i !== 4 && i < 6), ...WINDOWS_HELP[lang]] : HELP[lang];
+export const slicerHelp = () => desktop ? WINDOWS_HELP[lang][0][1] : HELP[lang][4][1];
+const HELP = {
   de: [
     ['Ordner und Projekte', ['STL-Copilot zeigt deine Ordner so, wie sie auf der Festplatte liegen. Ein Ordner mit Druckdateien gilt als Projekt. Unterordner wie „STL“, „Bilder“ oder „Dateien“ zählen zum Projekt darüber.', 'Neue Dateien erscheinen, sobald du den Ordner öffnest, sonst beim nächsten Einlesen. STL-Copilot verschiebt und löscht nichts. Geschrieben wird nur die Beschreibung.']],
     ['Vorschauen', ['Drehbar in 3D: STL, 3MF, OBJ, STEP und GLB. In der großen Ansicht zeigt G-Code die Druckbahnen Schicht für Schicht.', 'Direkt im Browser: Bilder, PDF, Videos, Audio, Texte, Markdown und der Inhalt von ZIP-Dateien.', 'Ziehe auf einer Kachel, um das Modell zu drehen. Klicke, um es groß zu öffnen. Mit den Pfeiltasten blätterst du weiter.']],
@@ -159,5 +180,15 @@ export const HELP = {
     ['Print details', ['For 3MF and G-code, filament, colours and settings appear on the tile and in detail in the large view.', 'Print time and weight exist only in sliced files (.gcode.3mf or G-code). Project files do not contain them.']],
     ['Forgotten password', ['An administrator sets a new password under Settings → Users. At the next sign-in the user chooses their own.', 'If no administrator can get in, use the console on the server: “docker exec -it stl-copilot verwaltung passwort NAME”. It clears the old password and prints a one-time password. “verwaltung benutzer” lists all names.']],
     ['Apps and API', ['Create tokens under Settings → Apps & API. An app sends it with every request: “Authorization: Bearer sc_…”. Alternatively it can obtain a token with name and password via /api/v1/app-login.', 'The full description of all calls is at /api/openapi.json.']],
+  ],
+};
+const WINDOWS_HELP = {
+  de: [
+    ['Im Slicer öffnen', ['Bambu Studio oder OrcaSlicer muss auf diesem PC installiert sein. Beim ersten Mal fragt Windows, ob das Programm geöffnet werden darf.', 'Bambu Studio fragt, ob du der Adresse 127.0.0.1 vertraust. Das ist dein eigener PC. Der Slicer bekommt eine Kopie, deine Datei bleibt unverändert. STL, OBJ und STEP kommen dort als 3MF an.', 'OrcaSlicer: Schalte in den Einstellungen von OrcaSlicer die Verknüpfung für „orcaslicer://“-Links ein, falls sich nichts öffnet.']],
+    ['Fenster und Programm', ['Wenn du das Fenster schließt, läuft STL-Copilot neben der Uhr weiter. Ein Klick auf das Symbol öffnet es wieder, mit der rechten Maustaste beendest du es.', 'STL-Copilot ist nur auf diesem PC erreichbar, deshalb brauchst du kein Passwort. Favoriten und Einstellungen sind von einer Installation auf dem NAS getrennt.']],
+  ],
+  en: [
+    ['Open in slicer', ['Bambu Studio or OrcaSlicer must be installed on this PC. The first time, Windows asks whether the program may be opened.', 'Bambu Studio asks whether you trust the address 127.0.0.1. That is your own PC. The slicer receives a copy, your file stays unchanged. STL, OBJ and STEP arrive as 3MF.', 'OrcaSlicer: if nothing opens, enable the association for “orcaslicer://” links in the OrcaSlicer preferences.']],
+    ['Window and program', ['When you close the window, STL-Copilot keeps running next to the clock. Click the icon to open it again, right-click to quit.', 'STL-Copilot can only be reached from this PC, so no password is needed. Favourites and settings are separate from an installation on a NAS.']],
   ],
 };

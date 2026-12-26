@@ -2,6 +2,12 @@
 
 Alle Versionen von STL-Copilot, die neueste zuerst. So aktualisierst du: **Menü → Update** oder [Anleitung](README.md#aktualisieren-und-sichern).
 
+## 1.7.0 · 26.12.2026
+
+- Neu: STL-Copilot als normales Windows-Programm mit Setup, ohne Docker und ohne Anmeldung
+- Windows: Ordner von Laufwerken, USB-Platten und aus dem Netzwerk auswählen
+- Windows: Unter **Menü → Update** steht, wenn es ein neues Setup gibt
+
 ## 1.6.2 · 26.12.2026
 
 - Unter **Menü → Entwickler** gibt es einen Knopf, um eine E-Mail zu schreiben

@@ -1,5 +1,5 @@
 import { CardStage, Viewer, clearCards, loadGeometry, webglOk } from './stage.js';
-import { HELP, errText, getLang, setLang, t } from './i18n.js';
+import { errText, getLang, helpTexts, setDesktop, setLang, slicerHelp, t } from './i18n.js';
 
 const DONATE = 'https://www.paypal.com/qrcodes/p2pqrc/UPCRG7TTXPNKC';
 const MAIL = 'ossilampe.copilot@gmail.com', MAIL_SUBJECT = 'email von STL-Copilot';
@@ -7,7 +7,7 @@ const GITHUB = 'https://github.com/ossilampe', PROJECT = 'https://github.com/oss
 const DEFAULTS = { theme: 'system', accent: '#f28c1e', modelColor: '#f28c1e', lang: 'auto', view: 'kacheln', cardSize: 250, previews: '3d', spin: 'zeigen', perPage: 48, slicer: 'bambu', sort: 'name' };
 const SLICERS = { bambu: 'Bambu Studio', orca: 'OrcaSlicer' };
 const app = document.getElementById('app');
-let me = null, prefs = { ...DEFAULTS }, version = '', dirtyEditor = false;
+let me = null, prefs = { ...DEFAULTS }, version = '', desktop = false, dirtyEditor = false;
 
 // ------------------------------------------------------------ Helfer
 function h(tag, props, ...kids) {
@@ -99,10 +99,10 @@ async function start() {
   clearCards(); closeViewer(true);
   let st;
   try { st = await api('/status'); } catch (e) { app.replaceChildren(h('main', { class: 'gate' }, h('p', null, e.message))); return; }
-  version = st.version;
+  version = st.version; desktop = !!st.desktop; setDesktop(desktop);
   if (!st.setup) { try { me = await api('/me'); } catch { me = null; } }
   prefs = { ...DEFAULTS, ...(me?.prefs || {}) }; applyPrefs();
-  if (!me) return gate(st.setup);
+  if (!me) return desktop ? app.replaceChildren(h('main', { class: 'gate' }, h('div', { class: 'gate-box' }, h('img', { src: 'logo.svg', alt: '', width: 56, height: 56 }), h('h1', null, 'STL-Copilot'), h('p', null, t('open_again'))))) : gate(st.setup);
   if (me.must_change) return newPassword();
   shell(); route();
   if (me.role === 'admin' && !prefs.welcomeOff) welcome();
@@ -126,7 +126,7 @@ function welcome() {
   const dlg = h('dialog', { class: 'welcome', 'aria-labelledby': 'welcome-h', onclose: () => dlg.remove() },
     h('h2', { id: 'welcome-h' }, t('welcome')), h('p', null, t('welcome_text')),
     h('a', { class: 'btn primary', href: '#/einstellungen/bibliotheken', onclick: () => dlg.close() }, icon('folder'), t('to_libs')),
-    h('h3', null, t('nas_h')), h('p', null, t('nas_text')), nasExamples(),
+    !desktop && [h('h3', null, t('nas_h')), h('p', null, t('nas_text')), nasExamples()],
     h('div', { class: 'welcome-foot' }, h('label', null, off, t('welcome_off')), h('button', { type: 'button', class: 'btn', onclick: () => dlg.close() }, t('close'))));
   document.body.append(dlg); dlg.showModal();
 }
@@ -160,8 +160,8 @@ function shell() {
   const q = h('input', { type: 'search', placeholder: t('search'), 'aria-label': t('search') });
   let timer; q.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => { const v = q.value.trim(); if (v) go('#/liste?q=' + encodeURIComponent(v)); else if (location.hash.includes('q=')) go('#/'); }, 300); });
   const items = [['settings', '#/einstellungen/darstellung'], ...(me.role === 'admin' ? [['update', '#/update']] : []), ['help', '#/hilfe'], ['support', '#/spenden'], ['developer', '#/entwickler']];
-  const pop = h('div', { class: 'popover', hidden: true }, h('div', { class: 'who' }, h('strong', null, me.name), h('span', { class: 'muted' }, t(me.role))),
-    items.map(([k, u]) => h('a', { href: u, class: 'm-' + k }, t(k))), h('button', { type: 'button', onclick: guard(async () => { await api('/logout', { method: 'POST' }); me = null; location.hash = ''; start(); }) }, t('logout')));
+  const pop = h('div', { class: 'popover', hidden: true }, h('div', { class: 'who' }, desktop ? h('span', { class: 'muted' }, t('this_pc')) : [h('strong', null, me.name), h('span', { class: 'muted' }, t(me.role))]),
+    items.map(([k, u]) => h('a', { href: u, class: 'm-' + k }, t(k))), !desktop && h('button', { type: 'button', onclick: guard(async () => { await api('/logout', { method: 'POST' }); me = null; location.hash = ''; start(); }) }, t('logout')));
   const menuBtn = h('button', { type: 'button', class: 'btn', 'aria-haspopup': 'true', onclick: e => { e.stopPropagation(); pop.hidden = !pop.hidden; } }, icon('menu'), h('span', { class: 'wide' }, t('menu')));
   document.addEventListener('click', () => { pop.hidden = true; });
   const side = h('aside', { class: 'side', id: 'side' });
@@ -573,7 +573,7 @@ async function showModel(e, pane, tools, fact, alive, none) {
 
 // ------------------------------------------------------------ Einstellungen
 async function settingsPage(tab) {
-  const tabs = [['darstellung', 'design', designTab], ['slicer', 'slicer', slicerTab], ['konto', 'account', accountTab], ['api', 'api', apiTab], ...(me.role === 'admin' ? [['bibliotheken', 'libraries', libsTab], ['makerworld', 'mw', makerworldTab], ['benutzer', 'users', usersTab], ['system', 'sys', systemTab]] : [])];
+  const tabs = [['darstellung', 'design', designTab], ['slicer', 'slicer', slicerTab], ...(desktop ? [] : [['konto', 'account', accountTab]]), ['api', 'api', apiTab], ...(me.role === 'admin' ? [['bibliotheken', 'libraries', libsTab], ['makerworld', 'mw', makerworldTab], ...(desktop ? [] : [['benutzer', 'users', usersTab]]), ['system', 'sys', systemTab]] : [])];
   const cur = tabs.find(x => x[0] === tab) || tabs[0];
   return h('div', { class: 'settings' }, h('nav', { class: 'tabs', 'aria-label': t('settings') }, h('h1', null, t('settings')), tabs.map(([id, k]) => h('a', { href: '#/einstellungen/' + id, class: id === cur[0] ? 'on' : '', 'aria-current': id === cur[0] ? 'page' : null }, t(k)))), h('section', { class: 'panel' }, h('h2', null, t(cur[1])), await cur[2]()));
 }
@@ -593,7 +593,7 @@ function designTab() {
     opt(t('view'), radios('view', ['kacheln', 'details', 'liste'].map(v => [v, t('v_' + v)]))), opt(t('card_size'), size), opt(t('per_page'), select(['24', '48', '96', '192'].map(n => [n, n]), String(prefs.perPage), v => setPref('perPage', +v), t('per_page'))),
     opt(t('previews'), radios('previews', [['3d', t('p_3d')], ['bild', t('p_bild')], ['aus', t('p_aus')]]), t('previews_hint')), opt(t('spin'), radios('spin', ['zeigen', 'immer', 'nie'].map(v => [v, t('sp_' + v)]))), opt(t('model_color'), colors('modelColor')));
 }
-const slicerTab = () => h('div', null, onPhone && h('p', null, t('phone_hint')), opt(t('slicer_pref'), radios('slicer', Object.entries(SLICERS))), h('div', { class: 'prose' }, HELP[getLang()][4][1].map(x => h('p', null, x))));
+const slicerTab = () => h('div', null, onPhone && h('p', null, t('phone_hint')), opt(t('slicer_pref'), radios('slicer', Object.entries(SLICERS))), h('div', { class: 'prose' }, slicerHelp().map(x => h('p', null, x))));
 function form(fields, label, submit) { return h('form', { class: 'form', onsubmit: e => { e.preventDefault(); guard(submit)(e.target); } }, fields, h('div', null, h('button', { class: 'btn primary' }, label))); }
 function accountTab() {
   const a = h('input', { type: 'password', autocomplete: 'current-password', required: true }), b = h('input', { type: 'password', autocomplete: 'new-password', required: true, minLength: 8 });
@@ -610,7 +610,7 @@ async function apiTab() {
   await load();
   return h('div', null, h('p', { class: 'muted' }, t('api_text')), form([field(t('name'), name), field(t('scope'), scope), field(t('expires'), days)], t('create_token'), async f => {
     const r = await api('/tokens', { method: 'POST', body: { name: name.value.trim(), scope: scope.value, days: days.value ? +days.value : null } });
-    fresh.replaceChildren(h('div', { class: 'fresh' }, h('img', { class: 'qr', alt: 'QR', src: 'data:image/svg+xml,' + encodeURIComponent(r.qr) }), h('div', null, h('p', null, t('token_once')), h('code', { class: 'token' }, r.token), h('button', { type: 'button', class: 'btn', onclick: () => copy(r.token) }, t('copy'))))); f.reset(); load();
+    fresh.replaceChildren(h('div', { class: 'fresh' }, !desktop && h('img', { class: 'qr', alt: 'QR', src: 'data:image/svg+xml,' + encodeURIComponent(r.qr) }), h('div', null, h('p', null, t('token_once')), h('code', { class: 'token' }, r.token), h('button', { type: 'button', class: 'btn', onclick: () => copy(r.token) }, t('copy'))))); f.reset(); load();
   }), fresh, box, h('p', null, h('a', { href: '/api/openapi.json', target: '_blank' }, t('api_doc'))));
 }
 async function libsTab() {
@@ -626,16 +626,19 @@ async function libsTab() {
   };
   const after = () => { load(); setTimeout(() => watchScan(true), 400); };
   box.reload = guard(load); await load();
+  const PLACES = ['downloads', 'documents', 'desktop'];
+  const netPath = () => { const i = h('input', { required: true, maxLength: 1000, spellcheck: 'false' }); return form([field(t('net_path'), i, t('net_hint'))], t('net_go'), () => browse(i.value)); };
   const picker = h('div', { class: 'picker', hidden: true }), nm = h('input', { required: true, maxLength: 80 });
   const browse = guard(async p => {
-    const d = await api('/fs?path=' + encodeURIComponent(p || '')); picker.hidden = false; nm.value = d.parent ? d.path.split(/[\\/]/).pop() : '';
-    if (!d.path && !d.dirs.length) { picker.replaceChildren(h('p', null, t('nothing_mounted')), nasExamples()); return; }
-    picker.replaceChildren(h('p', null, d.choose ? h('code', null, d.path) : t('pick_folder')), h('ul', null, d.parent != null && h('li', null, h('button', { type: 'button', onclick: () => browse(d.parent) }, icon('left'), t('up'))), d.dirs.map(x => h('li', null, h('button', { type: 'button', onclick: () => browse(x.path) }, icon('folder'), x.name)))),
+    const d = await api('/fs?path=' + encodeURIComponent(p || '')); picker.hidden = false; nm.value = d.parent != null && d.path ? d.path.split(/[\\/]/).filter(Boolean).pop() : '';
+    if (!desktop && !d.path && !d.dirs.length) { picker.replaceChildren(h('p', null, t('nothing_mounted')), nasExamples()); return; }
+    picker.replaceChildren(h('p', null, d.choose ? h('code', null, d.path) : t('pick_folder')), h('ul', null, d.parent != null && h('li', null, h('button', { type: 'button', onclick: () => browse(d.parent) }, icon('left'), t('up'))), d.dirs.map(x => h('li', null, h('button', { type: 'button', onclick: () => browse(x.path) }, icon('folder'), PLACES.includes(x.place) ? t('place_' + x.place) : x.name)))),
+      desktop && !d.path ? netPath() : '',
       d.dirs.length ? '' : h('p', { class: 'muted small' }, t('no_subdirs')), !d.choose ? '' : form([field(t('lib_name'), nm)], t('choose'), async () => { await api('/libraries', { method: 'POST', body: { name: nm.value.trim(), path: d.path } }); picker.hidden = true; after(); }));
   });
   if (!box.querySelector('.lib')) browse('');
   return h('div', null, h('p', { class: 'muted' }, t('lib_text')), box, h('button', { type: 'button', class: 'btn', onclick: () => browse('') }, icon('folder'), t('add_lib')), picker,
-    h('details', { class: 'missing' }, h('summary', null, t('folder_missing')), h('p', null, t('nas_text')), nasExamples()));
+    !desktop && h('details', { class: 'missing' }, h('summary', null, t('folder_missing')), h('p', null, t('nas_text')), nasExamples()));
 }
 async function usersTab() {
   const box = h('div', null), roles = ['leser', 'bearbeiter', 'admin'].map(r => [r, t(r)]);
@@ -653,7 +656,7 @@ async function systemTab() {
   const [s, scan] = await Promise.all([api('/settings'), api('/scan')]);
   const num = (k, min, max) => h('input', { type: 'number', min: String(min), max: String(max), value: String(s[k]), required: true, name: k }), txt = k => h('input', { value: s[k], name: k }), ex = h('textarea', { rows: 8 }); ex.value = s.excludes;
   const f = { scan_minutes: num('scan_minutes', 0, 10080), max_model_mb: num('max_model_mb', 1, 4000), public_url: txt('public_url'), desc_name: txt('desc_name') }; f.public_url.placeholder = location.origin;
-  return h('div', null, form([field(t('scan_minutes'), f.scan_minutes), field(t('max_model'), f.max_model_mb), field(t('desc_name'), f.desc_name), field(t('public_url'), f.public_url, t('public_url_hint')), field(t('excludes'), ex)], t('save'), async () => {
+  return h('div', null, form([field(t('scan_minutes'), f.scan_minutes), field(t('max_model'), f.max_model_mb), field(t('desc_name'), f.desc_name), !desktop && field(t('public_url'), f.public_url, t('public_url_hint')), field(t('excludes'), ex)], t('save'), async () => {
     await api('/settings', { method: 'PUT', body: { scan_minutes: +f.scan_minutes.value, max_model_mb: +f.max_model_mb.value, public_url: f.public_url.value.trim(), desc_name: f.desc_name.value.trim(), excludes: ex.value } }); toast(t('saved'));
   }), scan.warnings?.length ? [h('h3', null, t('warnings')), h('ul', null, scan.warnings.map(w => h('li', null, w)))] : '');
 }
@@ -696,15 +699,22 @@ async function updatePage(force) {
   };
   box.append(h('h1', null, t('update')), h('dl', { class: 'versions' }, h('div', null, h('dt', null, t('up_installed')), h('dd', null, u.version)), h('div', null, h('dt', null, t('up_latest')), h('dd', null, u.latest || '–'))),
     h('div', { class: 'notice' + (!u.check || u.error ? '' : u.newer ? ' new' : ' ok'), role: 'status' }, h('strong', null, found), u.checked ? h('span', { class: 'muted small' }, t('up_checked', dateTime(u.checked))) : ''),
-    h('div', { class: 'up-tools' }, u.newer && u.helper ? go : '', u.check ? h('button', { type: 'button', class: 'btn', onclick: again }, icon('refresh'), t('up_again')) : '', h('a', { class: 'btn ghost', href: PROJECT, target: '_blank', rel: 'noopener noreferrer' }, t('up_page'))), status,
-    ...(u.helper ? [h('p', { class: 'muted' }, t('up_ready'))] : [h('h2', null, t('up_setup')), h('p', null, t('up_setup_text')), h('pre', { class: 'compose' }, h('code', null, HELPER)), h('p', { class: 'muted small' }, t('up_setup_note')), h('p', null, t('up_manual'))]));
+    h('div', { class: 'up-tools' }, u.newer && u.desktop ? h('a', { class: 'btn primary', href: u.setup, target: '_blank', rel: 'noopener noreferrer' }, icon('download'), t('up_go', u.latest)) : u.newer && u.helper ? go : '', u.check ? h('button', { type: 'button', class: 'btn', onclick: again }, icon('refresh'), t('up_again')) : '', h('a', { class: 'btn ghost', href: PROJECT, target: '_blank', rel: 'noopener noreferrer' }, t('up_page'))), status,
+    ...(u.helper || u.desktop ? [h('p', { class: 'muted' }, t('up_ready'))] : [h('h2', null, t('up_setup')), h('p', null, t('up_setup_text')), h('pre', { class: 'compose' }, h('code', null, HELPER)), h('p', { class: 'muted small' }, t('up_setup_note')), h('p', null, t('up_manual'))]));
   if (u.state === 'laeuft') { go.disabled = true; status.textContent = t('up_running'); setTimeout(() => follow(Date.now()), 0); }
   return box;
 }
-const helpPage = () => h('div', { class: 'prose page' }, h('h1', null, t('help')), HELP[getLang()].map(([title, ps]) => [h('h2', null, title), ps.map(p => h('p', null, p))]));
+const helpPage = () => h('div', { class: 'prose page' }, h('h1', null, t('help')), helpTexts().map(([title, ps]) => [h('h2', null, title), ps.map(p => h('p', null, p))]));
 const donatePage = () => h('div', { class: 'prose page' }, h('h1', null, t('thanks_h')), h('p', null, t('thanks')), ...(onPhone ? [h('p', null, h('a', { class: 'btn primary', href: DONATE, target: '_blank', rel: 'noopener noreferrer' }, icon('heart'), t('thanks_go'))), h('p', { class: 'muted' }, t('thanks_note'))]
   // Der PayPal-Link ist ein QR-Code-Link: am PC führt er nur zur Werbeseite für die App
   : [h('h2', null, t('thanks_go')), h('img', { class: 'qr', src: 'paypal-qr.svg', alt: t('thanks_scan'), width: 220, height: 220 }), h('p', null, t('thanks_scan'))]));
 const devPage = () => h('div', { class: 'prose page' }, h('h1', null, t('developer')), h('p', null, t('dev_text')), h('p', null, h('a', { href: GITHUB, target: '_blank', rel: 'noopener noreferrer' }, 'github.com/ossilampe')), h('p', null, h('a', { class: 'btn primary', href: `mailto:${MAIL}?subject=${encodeURIComponent(MAIL_SUBJECT)}` }, icon('mail'), t('write_mail'))), h('p', { class: 'muted' }, MAIL), h('p', null, `${t('version')} ${version}`), h('p', null, h('a', { href: '/api/openapi.json', target: '_blank' }, t('api_doc'))), h('h2', null, t('licenses')), h('ul', null, ['three.js (MIT)', 'FastAPI, Starlette, Pydantic (MIT/BSD)', 'NumPy, lxml (BSD)', 'Pillow (MIT-CMU)', 'markdown-it-py (MIT)', 'pypdfium2 / PDFium (Apache-2.0/BSD)', 'cascadio / Open CASCADE (LGPL-2.1)', 'fast-simplification (MIT)', 'segno (BSD)'].map(x => h('li', null, x))));
+
+// Als Windows-Programm öffnen sich Links nach außen im normalen Browser statt in diesem Fenster
+document.addEventListener('click', e => {
+  const a = desktop && e.target.closest?.('a[href]');
+  if (!a || !(a.protocol === 'mailto:' || (/^https?:$/.test(a.protocol) && a.origin !== location.origin))) return;
+  e.preventDefault(); guard(() => api('/open-link', { method: 'POST', body: { url: a.href } }))();
+}, true);
 
 start();

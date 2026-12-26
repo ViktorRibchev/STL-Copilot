@@ -15,7 +15,7 @@ import numpy as np
 from backports.zstd import zipfile as zstdzip
 from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
-from . import db, printinfo
+from . import db, desktop, printinfo
 from .mesh import LOADERS
 from .scanner import CAD_IMAGE
 
@@ -25,6 +25,42 @@ _slots = threading.BoundedSemaphore(int(os.environ.get("PREVIEW_JOBS", "2")))
 _locks, _guard = {}, threading.Lock()
 _quiet = threading.local()
 ROOT = str(Path(__file__).resolve().parent.parent)
+
+
+# Nur Windows: kein Konsolenfenster, und beim Beenden des Programms laufen keine Umwandlungen weiter
+_running, closing = set(), threading.Event()
+HIDDEN, LOW = 0x08000000, 0x00004000
+# Windows hat die Umwandlung abgebrochen (Abmelden, Herunterfahren), an der Datei liegt es nicht
+ABORTED = {0xC0000142, 0xC000013A, 0x40010004}
+
+
+def stop_jobs():
+    closing.set()
+    for p in list(_running):
+        p.kill()
+
+
+def _run(cmd):
+    """Wie subprocess.run, merkt sich aber den laufenden Prozess."""
+    quiet = getattr(_quiet, "on", False)
+    if quiet and shutil.which("nice"):
+        cmd = ["nice", "-n", "15", *cmd]
+    if closing.is_set():
+        raise TooBig("Umwandlung wurde abgebrochen")
+    flags = HIDDEN | (LOW if quiet else 0) if os.name == "nt" else 0
+    with subprocess.Popen(cmd, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=flags,
+                          env={**os.environ, "PYTHONIOENCODING": "utf-8"}) as p:
+        _running.add(p)
+        try:
+            _, err = p.communicate(timeout=300)
+        except BaseException:
+            p.kill()
+            raise
+        finally:
+            _running.discard(p)
+    if closing.is_set() or p.returncode in ABORTED:
+        raise TooBig("Umwandlung wurde abgebrochen")  # nicht merken
+    return p.returncode, err
 
 
 class NoPreview(Exception):
@@ -81,17 +117,14 @@ def _job(path, entry, job):
         raise TooBig("Datei ist größer als die eingestellte Grenze")
 
     def build(tmp):
-        cmd = [sys.executable, "-m", "app.mesh", str(path), entry["ext"], job, str(tmp)]
-        if getattr(_quiet, "on", False) and shutil.which("nice"):
-            cmd = ["nice", "-n", "15", *cmd]
+        cmd = [sys.executable, "-X", "utf8", "-m", "app.mesh", str(path), entry["ext"], job, str(tmp)]
         try:
-            r = subprocess.run(cmd, cwd=ROOT, capture_output=True, timeout=300,
-                               env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+            code, err = _run(cmd)
         except subprocess.TimeoutExpired:
             raise NoPreview("Umwandlung hat zu lange gedauert")
-        if r.returncode == 3:
-            raise NoPreview(r.stderr.decode("utf-8", "replace").strip())
-        if r.returncode:
+        if code == 3:
+            raise NoPreview(err.decode("utf-8", "replace").strip())
+        if code:
             raise NoPreview("Datei ist beschädigt oder wird nicht unterstützt")
     return _cached(entry, job, build)
 
@@ -245,8 +278,11 @@ def prepare(stop):
         if e["lib"] not in roots or any(base + s in done for s in (
                 PREVIEW, PREVIEW + ".err", "gcode", "gcode.err")):
             continue
+        path = Path(roots[e["lib"]], e["rel"])
+        if desktop.cloud_only(path):
+            continue
         try:
-            geometry(Path(roots[e["lib"]], e["rel"]), e)
+            geometry(path, e)
         except (NoPreview, TooBig):
             pass
 

@@ -2,9 +2,9 @@
 
 # STL-Copilot
 
-**Deine 3D-Druck-Sammlung im Browser.** STL-Copilot zeigt die Ordner auf deinem NAS oder Server als Projekte: mit drehbaren 3D-Vorschauen, Beschreibungen, Suche, Download und direktem Öffnen im Slicer.
+**Deine 3D-Druck-Sammlung im Browser.** STL-Copilot zeigt die Ordner auf deinem NAS, Server oder Windows-PC als Projekte: mit drehbaren 3D-Vorschauen, Beschreibungen, Suche, Download und direktem Öffnen im Slicer.
 
-Version 1.6.2 · Entwickelt von [ossilampe](https://github.com/ossilampe) · Läuft in einem einzigen Docker-Container
+Version 1.7.0 · Entwickelt von [ossilampe](https://github.com/ossilampe) · Für NAS und Server (Docker) oder als [Windows-Programm](#installation-unter-windows)
 
 ![Projekte mit 3D-Vorschau](bilder/projekte-dunkel.png)
 
@@ -18,7 +18,8 @@ Alle Modelle in der Übersicht drehen sich, wenn du mit der Maus darüberfährst
 
 - [Was es kann](#was-es-kann)
 - [Rundgang mit Bildern](#rundgang-mit-bildern)
-- [Installation](#installation)
+- [Installation mit Docker](#installation-mit-docker)
+- [Installation unter Windows](#installation-unter-windows)
 - [Passwort vergessen](#passwort-vergessen)
 - [Abgleich mit MakerWorld](#abgleich-mit-makerworld)
 - [Aktualisieren und sichern](#aktualisieren-und-sichern)
@@ -166,7 +167,7 @@ Beim Anklicken kommen alle Einzelheiten dazu: Menge je Filament, Platten mit Bil
 |:---:|:---:|
 | ![Bibliotheken](bilder/einstellungen-bibliotheken.png) | ![Systemeinstellungen](bilder/einstellungen-system.png) |
 
-## Installation
+## Installation mit Docker
 
 ### Das brauchst du
 
@@ -264,6 +265,31 @@ STL-Copilot verschiebt, löscht und benennt nichts um. Geschrieben wird nur eine
 ### Zugriff von außen
 
 STL-Copilot ist für das Heimnetz gedacht. Von unterwegs nimmst du am besten ein VPN. Hinter einem Reverse-Proxy mit https trägst du dessen Adresse als `TRUSTED_PROXY` ein.
+
+## Installation unter Windows
+
+Für einen Laptop oder PC mit Windows 10 oder 11 (64 Bit) gibt es STL-Copilot als normales Programm. Docker, ein Server und eine Anmeldung sind dafür nicht nötig.
+
+![STL-Copilot als Windows-Programm](bilder/windows.png)
+
+1. Unter [Releases](https://github.com/ossilampe/Docker/releases) die Datei `STL-Copilot-Setup-….exe` der neuesten Version laden.
+2. Die Datei doppelklicken und dem Setup folgen. Administratorrechte braucht es nicht.
+3. STL-Copilot öffnet sich in einem eigenen Fenster. Klicke auf **Ordner auswählen** und wähle den Ordner mit deinen Druckdateien, auch auf einer USB-Platte oder im Netzwerk.
+
+> [!NOTE]
+> **Windows warnt beim ersten Start des Setups** mit „Der Computer wurde durch Windows geschützt“. Das liegt daran, dass das Setup keine kostenpflichtige Signatur hat. Lade es nur von der Seite oben. Mit **Weitere Informationen → Trotzdem ausführen** geht es weiter.
+
+**Gut zu wissen**
+
+- Wenn du das Fenster schließt, läuft STL-Copilot neben der Uhr weiter. Ein Klick auf das Symbol öffnet es wieder, mit der rechten Maustaste beendest du es.
+- STL-Copilot ist nur auf diesem PC erreichbar, nicht für andere Geräte im Netz. Fremde Webseiten kommen nicht heran.
+- Das Fenster zeigt Microsoft Edge oder Chrome mit einem eigenen Profil, getrennt von deinem normalen Browser.
+- Windows-PC und NAS haben getrennte Favoriten und Einstellungen, auch wenn sie dieselben Ordner zeigen.
+- Dateien, die nur bei OneDrive liegen, werden erst geladen, wenn du ihren Ordner oder sie selbst ansiehst.
+
+**Aktualisieren:** Unter **Menü → Update** steht, ob es eine neue Version gibt. Der Knopf lädt das neue Setup im Browser. Es ersetzt die alte Version, alles andere bleibt erhalten.
+
+**Deinstallieren:** Über die Windows-Einstellungen unter **Apps**. Auf Wunsch löscht das Setup dabei auch Einstellungen, Favoriten und Vorschaubilder. Deine Druckdateien werden nie angefasst. Datenbank und gesicherte Beschreibungen liegen in `%LOCALAPPDATA%\STL-Copilot`.
 
 ## Passwort vergessen
 
@@ -411,6 +437,8 @@ Meldungen des Containers zeigt `docker logs stl-copilot`.
 Python mit FastAPI und SQLite, die Oberfläche ist reines JavaScript mit three.js und braucht keinen Build-Schritt.
 
 Image selbst bauen: `docker build -t stl-copilot .`
+
+Windows-Setup selbst bauen (Python 3.12 und [Inno Setup 6](https://jrsoftware.org/isinfo.php) nötig): `python windows/bauen.py`, das Ergebnis liegt in `windows/ausgabe`.
 
 ```bash
 pip install -r requirements.txt pytest httpx

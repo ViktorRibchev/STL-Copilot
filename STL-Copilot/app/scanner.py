@@ -74,7 +74,7 @@ def children(path, rel, pats):
             crel = f"{rel}/{e.name}" if rel else e.name
             try:
                 e.name.encode("utf-8")
-                if e.is_symlink() or excluded(crel, e.name, pats):
+                if e.is_symlink() or e.is_junction() or excluded(crel, e.name, pats):
                     continue
                 if e.is_dir(follow_symlinks=False):
                     out.append((e.name, crel, 1, 0, 0))

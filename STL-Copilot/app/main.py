@@ -23,7 +23,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from markdown_it import MarkdownIt
 from pydantic import BaseModel, Field
 
-from . import NAME, VERSION, auth, db, makerworld, origin, previews, printinfo, scanner, update
+from . import NAME, VERSION, auth, db, desktop, makerworld, origin, previews, printinfo, scanner, update
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 LIB_ROOT = Path(os.environ.get("LIBRARY_ROOT", "/bibliotheken"))
@@ -61,6 +61,8 @@ def first_start():
     name, pw = os.environ.get("ADMIN_USER"), os.environ.get("ADMIN_PASSWORD")
     if name and pw and not db.one("SELECT 1 FROM users"):
         add_user(name, pw, "admin")
+    if desktop.active:
+        desktop.owner()  # vor dem ersten Aufruf, damit niemand die Ersteinrichtung übernimmt
 
 
 app = FastAPI(title=NAME + " API", version=VERSION, lifespan=lifespan, docs_url=None, redoc_url=None,
@@ -117,7 +119,8 @@ def client_ip(request):
 @api.get("/status", tags=["Anmeldung"])
 def status():
     """Ohne Anmeldung abrufbar: Version und ob die Ersteinrichtung noch fehlt."""
-    return {"name": NAME, "version": VERSION, "setup": not db.one("SELECT 1 FROM users")}
+    return {"name": NAME, "version": VERSION, "setup": not db.one("SELECT 1 FROM users"),
+            "desktop": desktop.active}
 
 
 _setup_lock = threading.Lock()
@@ -284,6 +287,19 @@ def update_start(user=Admin):
     return {"ok": True}
 
 
+class Link(BaseModel):
+    url: str = Field(max_length=2000, pattern=r"^(https?://|mailto:)[^\s\"<>]+$")
+
+
+@api.post("/open-link", tags=["Verwaltung"], include_in_schema=False)
+def open_link(body: Link, user=Admin):
+    """Nur als Windows-Programm: Links nach außen öffnen sich im normalen Browser."""
+    if not desktop.active:
+        raise HTTPException(404, "nicht_gefunden")
+    desktop.open_link(body.url)
+    return {"ok": True}
+
+
 class Library(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     path: str = Field(min_length=1, max_length=1000)
@@ -291,6 +307,11 @@ class Library(BaseModel):
 
 
 def library_path(text):
+    if desktop.active:
+        p = desktop.folder(text)
+        if not p or not os.path.isdir(p):
+            raise HTTPException(400, "ordner_fehlt")
+        return p
     p = Path(os.path.realpath(text))
     if not any(p == r or r in p.parents for r in (Path(os.path.realpath(x)) for x in (LIB_ROOT, NAS_ROOT))):
         raise HTTPException(400, "ordner_ausserhalb")
@@ -311,9 +332,9 @@ def libraries(user=Admin):
 @api.post("/libraries", tags=["Verwaltung"])
 def add_library(body: Library, user=Admin):
     path = library_path(body.path)
-    if path == os.path.realpath(NAS_ROOT):
+    if desktop.system_drive(path) if desktop.active else path == os.path.realpath(NAS_ROOT):
         raise HTTPException(400, "ordner_laufwerk")
-    if db.one("SELECT 1 FROM libraries WHERE path=?", path):
+    if db.one("SELECT 1 FROM libraries WHERE path=?" + (" COLLATE NOCASE" if desktop.active else ""), path):
         raise HTTPException(409, "ordner_schon_da")
     lid = db.run("INSERT INTO libraries(name,path,excludes) VALUES(?,?,?)", body.name, path, body.excludes).lastrowid
     scanner.wake.set()
@@ -344,6 +365,14 @@ def delete_library(lid: int, user=Admin):
 @api.get("/fs", tags=["Verwaltung"])
 def browse(path: str = "", user=Admin):
     """Ordnerauswahl, begrenzt auf den eingebundenen Bereich."""
+    if desktop.active:
+        try:
+            out = desktop.browse(path and library_path(path))
+        except OSError:
+            raise HTTPException(403, "nicht_lesbar")
+        if path:
+            out["dirs"].sort(key=lambda d: scanner.sort_key(d["name"]))
+        return out
     roots = [os.path.realpath(r) for r in (NAS_ROOT, LIB_ROOT) if r.is_dir()]
     try:
         roots = [r for r in roots if any(os.scandir(r))]
@@ -982,7 +1011,7 @@ def download_folder(eid: int, user=User):
 
 # ---------------------------------------------------------------- Slicer
 def base_url(request):
-    return (db.settings()["public_url"] or str(request.base_url)).rstrip("/")
+    return ((not desktop.active and db.settings()["public_url"]) or str(request.base_url)).rstrip("/")
 
 
 def sign(eid, fmt, exp):

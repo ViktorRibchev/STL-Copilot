@@ -16,7 +16,7 @@ import time
 import urllib.parse
 import urllib.request
 
-from . import VERSION, db
+from . import VERSION, db, desktop
 
 log = logging.getLogger("stl-copilot.update")
 IMAGE = "ossilampe/stl-copilot"
@@ -25,7 +25,8 @@ RUN = "stl-copilot-update-lauf"
 DOCKER = "/var/run/docker.sock"
 CHECK = os.environ.get("UPDATE_CHECK", "1") != "0"
 DAY = 86400
-_cache = {"latest": None, "checked": 0, "error": False}
+REPO = "ossilampe/Docker"
+_cache = {"setup": None, "latest": None, "checked": 0, "error": False}
 _lock = threading.Lock()
 
 
@@ -35,10 +36,23 @@ def number(text):
     return tuple(map(int, m.groups())) if m else None
 
 
+def get(url, **head):
+    with urllib.request.urlopen(urllib.request.Request(url, headers=head), timeout=8) as r:
+        return json.loads(r.read(5_000_000))
+
+
+def fetch_setups():
+    """Windows: alle veröffentlichten Versionen, an denen eine Setup-Datei hängt, mit ihrer Adresse."""
+    out = {}
+    for rel in get(f"https://api.github.com/repos/{REPO}/releases?per_page=100"):
+        v = rel["tag_name"].removeprefix("stl-copilot-v")
+        name = f"STL-Copilot-Setup-{v}.exe"
+        if number(v) and not rel["draft"] and not rel["prerelease"] and any(a["name"] == name for a in rel["assets"]):
+            out[v] = f"https://github.com/{REPO}/releases/download/{rel['tag_name']}/{name}"
+    return out
+
+
 def fetch_tags():
-    def get(url, **head):
-        with urllib.request.urlopen(urllib.request.Request(url, headers=head), timeout=8) as r:
-            return json.loads(r.read(2_000_000))
     token = get(f"https://ghcr.io/token?scope=repository:{IMAGE}:pull")["token"]
     return get(f"https://ghcr.io/v2/{IMAGE}/tags/list?n=1000", Authorization="Bearer " + token)["tags"]
 
@@ -49,7 +63,9 @@ def latest(force=False):
         age = time.time() - _cache["checked"]
         if CHECK and (age > DAY or (force and age > 10)):
             try:
-                _cache.update(latest=max(filter(number, fetch_tags()), key=number, default=None), error=False)
+                found = fetch_setups() if desktop.active else fetch_tags()
+                best = max(filter(number, found), key=number, default=None)
+                _cache.update(latest=best, setup=found[best] if desktop.active and best else None, error=False)
             except Exception as err:
                 log.warning("Versionsabfrage fehlgeschlagen: %r", err)
                 _cache["error"] = True
@@ -73,7 +89,7 @@ def ask(word):
 
 def info(force=False):
     v, helper = latest(force), ask("status")
-    return {"version": VERSION, **v, "check": CHECK, "newer": bool(v["latest"]) and number(v["latest"]) > number(VERSION),
+    return {"version": VERSION, **v, "check": CHECK, "desktop": desktop.active, "newer": bool(v["latest"]) and number(v["latest"]) > number(VERSION),
             "helper": helper is not None, "state": (helper or {}).get("state", "bereit"), "text": (helper or {}).get("text", "")}
 
 
