@@ -2,6 +2,10 @@
 
 Alle Versionen von STL-Copilot, die neueste zuerst. So aktualisierst du: **Menü → Update** oder [Anleitung](README.md#aktualisieren-und-sichern).
 
+## 1.6.2 · 26.12.2026
+
+- Unter **Menü → Entwickler** gibt es einen Knopf, um eine E-Mail zu schreiben
+
 ## 1.6.1 · 26.12.2026
 
 - Während des ersten Abgleichs mit MakerWorld zeigt jedes Projekt den Fortschritt statt „nicht gefunden“

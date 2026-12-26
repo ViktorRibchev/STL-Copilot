@@ -4,7 +4,7 @@
 
 **Deine 3D-Druck-Sammlung im Browser.** STL-Copilot zeigt die Ordner auf deinem NAS oder Server als Projekte: mit drehbaren 3D-Vorschauen, Beschreibungen, Suche, Download und direktem Öffnen im Slicer.
 
-Version 1.6.1 · Entwickelt von [ossilampe](https://github.com/ossilampe) · Läuft in einem einzigen Docker-Container
+Version 1.6.2 · Entwickelt von [ossilampe](https://github.com/ossilampe) · Läuft in einem einzigen Docker-Container
 
 ![Projekte mit 3D-Vorschau](bilder/projekte-dunkel.png)
 

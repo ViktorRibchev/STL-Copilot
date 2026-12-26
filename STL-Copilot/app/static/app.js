@@ -2,6 +2,7 @@ import { CardStage, Viewer, clearCards, loadGeometry, webglOk } from './stage.js
 import { HELP, errText, getLang, setLang, t } from './i18n.js';
 
 const DONATE = 'https://www.paypal.com/qrcodes/p2pqrc/UPCRG7TTXPNKC';
+const MAIL = 'ossilampe.copilot@gmail.com', MAIL_SUBJECT = 'email von STL-Copilot';
 const GITHUB = 'https://github.com/ossilampe', PROJECT = 'https://github.com/ossilampe/Docker/tree/main/STL-Copilot';
 const DEFAULTS = { theme: 'system', accent: '#f28c1e', modelColor: '#f28c1e', lang: 'auto', view: 'kacheln', cardSize: 250, previews: '3d', spin: 'zeigen', perPage: 48, slicer: 'bambu', sort: 'name' };
 const SLICERS = { bambu: 'Bambu Studio', orca: 'OrcaSlicer' };
@@ -22,7 +23,7 @@ function h(tag, props, ...kids) {
   el.append(...kids.flat(3).filter(x => x != null && x !== false));
   return el;
 }
-const ICONS = { check: 'M5 12.5l4.5 4.5L19 7.5',
+const ICONS = { mail: 'M3.5 6h17v12h-17zM3.5 7l8.5 6.5L20.5 7', check: 'M5 12.5l4.5 4.5L19 7.5',
   folder: 'M3 6.5A1.5 1.5 0 0 1 4.5 5h4l2 2.5h9A1.5 1.5 0 0 1 21 9v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18z',
   mesh: 'M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9', gcode: 'M5 19h14M7 16h10M7 13h10M9 10h6M12 3v4M10.5 7h3',
   image: 'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15.5 9.5h.01', pdf: 'M6 3h8l4 4v14H6zM14 3v4h4M9 13h6M9 16.5h6', text: 'M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 15h6M9 18h3',
@@ -704,6 +705,6 @@ const helpPage = () => h('div', { class: 'prose page' }, h('h1', null, t('help')
 const donatePage = () => h('div', { class: 'prose page' }, h('h1', null, t('thanks_h')), h('p', null, t('thanks')), ...(onPhone ? [h('p', null, h('a', { class: 'btn primary', href: DONATE, target: '_blank', rel: 'noopener noreferrer' }, icon('heart'), t('thanks_go'))), h('p', { class: 'muted' }, t('thanks_note'))]
   // Der PayPal-Link ist ein QR-Code-Link: am PC führt er nur zur Werbeseite für die App
   : [h('h2', null, t('thanks_go')), h('img', { class: 'qr', src: 'paypal-qr.svg', alt: t('thanks_scan'), width: 220, height: 220 }), h('p', null, t('thanks_scan'))]));
-const devPage = () => h('div', { class: 'prose page' }, h('h1', null, t('developer')), h('p', null, t('dev_text')), h('p', null, h('a', { href: GITHUB, target: '_blank', rel: 'noopener noreferrer' }, 'github.com/ossilampe')), h('p', null, `${t('version')} ${version}`), h('p', null, h('a', { href: '/api/openapi.json', target: '_blank' }, t('api_doc'))), h('h2', null, t('licenses')), h('ul', null, ['three.js (MIT)', 'FastAPI, Starlette, Pydantic (MIT/BSD)', 'NumPy, lxml (BSD)', 'Pillow (MIT-CMU)', 'markdown-it-py (MIT)', 'pypdfium2 / PDFium (Apache-2.0/BSD)', 'cascadio / Open CASCADE (LGPL-2.1)', 'fast-simplification (MIT)', 'segno (BSD)'].map(x => h('li', null, x))));
+const devPage = () => h('div', { class: 'prose page' }, h('h1', null, t('developer')), h('p', null, t('dev_text')), h('p', null, h('a', { href: GITHUB, target: '_blank', rel: 'noopener noreferrer' }, 'github.com/ossilampe')), h('p', null, h('a', { class: 'btn primary', href: `mailto:${MAIL}?subject=${encodeURIComponent(MAIL_SUBJECT)}` }, icon('mail'), t('write_mail'))), h('p', { class: 'muted' }, MAIL), h('p', null, `${t('version')} ${version}`), h('p', null, h('a', { href: '/api/openapi.json', target: '_blank' }, t('api_doc'))), h('h2', null, t('licenses')), h('ul', null, ['three.js (MIT)', 'FastAPI, Starlette, Pydantic (MIT/BSD)', 'NumPy, lxml (BSD)', 'Pillow (MIT-CMU)', 'markdown-it-py (MIT)', 'pypdfium2 / PDFium (Apache-2.0/BSD)', 'cascadio / Open CASCADE (LGPL-2.1)', 'fast-simplification (MIT)', 'segno (BSD)'].map(x => h('li', null, x))));
 
 start();

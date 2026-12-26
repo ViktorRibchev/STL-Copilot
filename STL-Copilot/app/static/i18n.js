@@ -3,7 +3,7 @@ const T = {
   overview: ['Übersicht', 'Overview'], all: ['Alles', 'Everything'], projects: ['Projekte', 'Projects'],
   favorites: ['Favoriten', 'Favourites'], libraries: ['Bibliotheken', 'Libraries'], menu: ['Menü', 'Menu'],
   settings: ['Einstellungen', 'Settings'], help: ['Hilfe', 'Help'], support: ['Unterstützen', 'Support'],
-  developer: ['Entwickler', 'Developer'], logout: ['Abmelden', 'Sign out'],
+  developer: ['Entwickler', 'Developer'], write_mail: ['E-Mail schreiben', 'Write an email'], logout: ['Abmelden', 'Sign out'],
   image: ['Bilder', 'Images'], pdf: ['PDF', 'PDF'], gcode: ['G-Code', 'G-code'], video: ['Videos', 'Videos'],
   text: ['Texte', 'Text files'], markdown: ['Beschreibungen', 'Descriptions'], archive: ['ZIP', 'ZIP'], cad: ['CAD', 'CAD'],
   audio: ['Audio', 'Audio'], other: ['Sonstige', 'Other'], filter: ['Filter', 'Filters'],
