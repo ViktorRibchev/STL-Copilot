@@ -64,7 +64,7 @@ Alle Modelle in der Übersicht drehen sich, wenn du mit der Maus darüberfährst
 - Einrichtung im Browser und Updates per Knopfdruck
 - Hell oder dunkel, eigene Farben, Deutsch und Englisch, auch am Handy
 
-Was in welcher Version dazugekommen ist, steht in der [Änderungsliste](CHANGELOG.md).
+Was in welcher Version dazugekommen ist, steht in der [Änderungsliste](CHANGELOG.md) und unter [Releases](https://github.com/ossilampe/Docker/releases).
 
 ### Welche Dateien eine Vorschau haben
 

@@ -54,3 +54,37 @@ jobs:
             org.opencontainers.image.description=3D-Druck-Sammlung im Browser
             org.opencontainers.image.source=https://github.com/ossilampe/Docker
             org.opencontainers.image.version=${{ steps.v.outputs.version }}
+
+  # Legt für jede Version aus CHANGELOG.md einen Release an, sobald das Image fertig ist
+  release:
+    needs: image
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Fehlende Releases anlegen
+        working-directory: STL-Copilot
+        run: |
+          current=$(sed -n 's/^VERSION = "\(.*\)"/\1/p' app/__init__.py)
+          for v in $(sed -n 's/^## \([0-9][0-9.]*\) .*/\1/p' CHANGELOG.md | tac); do
+            tag="stl-copilot-v$v"
+            if gh release view "$tag" >/dev/null 2>&1; then continue; fi
+            latest=false; target=()
+            if [ "$v" = "$current" ]; then latest=true; fi
+            if ! gh api "repos/$GH_REPO/git/ref/tags/$tag" >/dev/null 2>&1; then
+              if [ "$v" != "$current" ]; then echo "Kein Tag für $v, übersprungen"; continue; fi
+              target=(--target "$GITHUB_SHA")
+            fi
+            {
+              awk -v v="$v" '/^## /{on=($2==v); if(on) print "**Veröffentlicht am " $4 "**"; next} on' CHANGELOG.md
+              echo
+              echo "**Aktualisieren:** in STL-Copilot über **Menü → Update** oder nach der [Anleitung](https://github.com/$GH_REPO/tree/main/STL-Copilot#aktualisieren-und-sichern)"
+              if [ "$v" != "1.5.1" ]; then echo; echo "**Image:** \`ghcr.io/ossilampe/stl-copilot:$v\`"; fi
+            } > /tmp/notes.md
+            gh release create "$tag" --title "STL-Copilot $v" --notes-file /tmp/notes.md --latest=$latest "${target[@]}"
+          done
