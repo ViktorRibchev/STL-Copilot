@@ -20,26 +20,51 @@ Alle Modelle in der Übersicht drehen sich, wenn du mit der Maus darüberfährst
 - [Rundgang mit Bildern](#rundgang-mit-bildern)
 - [Installation](#installation)
 - [Passwort vergessen](#passwort-vergessen)
+- [Abgleich mit MakerWorld](#abgleich-mit-makerworld)
 - [Aktualisieren und sichern](#aktualisieren-und-sichern)
 - [Einstellungen im Container](#einstellungen-im-container)
 - [Android-App und API](#android-app-und-api)
 - [Hilfe bei Problemen](#hilfe-bei-problemen)
 - [Für Entwickler](#für-entwickler)
+- [Änderungen](CHANGELOG.md)
 
 ## Was es kann
 
-- **Ordner bleiben Ordner:** Deine Ordnerstruktur ist die Projektstruktur. Du musst nichts importieren oder umsortieren.
-- **Mehrere Bibliotheken:** Binde beliebig viele Verzeichnisse ein, auf Wunsch schreibgeschützt.
-- **3D sofort sichtbar:** STL, 3MF, OBJ, STEP und GLB erscheinen als drehbare Modelle, G-Code als Druckbahnen.
-- **Druckangaben:** Druckzeit, Gewicht, Filamente mit Farbe und Einstellungen aus 3MF und G-Code.
-- **Beschreibungen:** Eine md-Datei im Ordner wird angezeigt und lässt sich direkt im Browser bearbeiten.
-- **Slicer:** Mit einem Klick am PC in Bambu Studio oder OrcaSlicer öffnen.
-- **Download:** Einzelne Dateien oder ganze Ordner als ZIP.
-- **Drei Ansichten:** Kacheln, Liste mit Details und einfache Liste.
-- **Suche und Favoriten:** Gesucht wird in Namen und Beschreibungen.
-- **Benutzer:** Leser, Bearbeiter und Verwalter mit eigenen Rechten.
-- **API-Tokens:** Zugang für Apps und Skripte, mit QR-Code, einzeln sperrbar.
-- **Aussehen:** Hell oder dunkel, eigene Farben, Deutsch und Englisch, auch am Handy.
+**Sammlung und Ordner**
+
+- Deine Ordnerstruktur ist die Projektstruktur, nichts wird importiert, verschoben oder umbenannt
+- Beliebig viele Bibliotheken, auf Wunsch schreibgeschützt
+- Ansicht als Kacheln, Liste mit Details oder einfache Liste
+- Suche in Namen und Beschreibungen, Sortierung und Favoriten
+- Listen merken sich beim Zurückgehen die Stelle
+
+**Vorschau und Druckangaben**
+
+- Drehbare 3D-Modelle für STL, 3MF, OBJ, STEP und GLB
+- G-Code als Druckbahnen, Schicht für Schicht
+- Druckzeit, Gewicht, Filamente mit Farbe und Einstellungen aus 3MF und G-Code
+- Maße und Volumen des Modells
+- Bauteilbilder aus Fusion-, SolidCraft- und FreeCAD-Dateien, eigene Symbole für weitere CAD-Programme
+
+**Beschreibung und Herkunft**
+
+- md-Dateien im Ordner anzeigen und direkt im Browser bearbeiten
+- Urheber, Lizenz und Quelle anzeigen und selbst eintragen
+- [Abgleich mit MakerWorld](#abgleich-mit-makerworld): sehen, welche Projekte schon veröffentlicht sind, und die Beschreibung übernehmen
+
+**Drucken und Herunterladen**
+
+- Am PC mit einem Klick in Bambu Studio oder OrcaSlicer öffnen
+- Einzelne Dateien oder ganze Ordner als ZIP laden
+
+**Benutzer und Betrieb**
+
+- Leser, Bearbeiter und Verwalter mit eigenen Rechten
+- API-Tokens für Apps und Skripte, mit QR-Code, einzeln sperrbar
+- Einrichtung im Browser und Updates per Knopfdruck
+- Hell oder dunkel, eigene Farben, Deutsch und Englisch, auch am Handy
+
+Was in welcher Version dazugekommen ist, steht in der [Änderungsliste](CHANGELOG.md).
 
 ### Welche Dateien eine Vorschau haben
 
@@ -53,6 +78,8 @@ Alle Modelle in der Übersicht drehen sich, wenn du mit der Maus darüberfährst
 | Archive | ZIP (Inhaltsliste) |
 
 CAD-Dateien aus Fusion, SolidCraft, FreeCAD, Blender, SketchUp, SolidWorks, Inventor und weiteren Programmen bekommen ein eigenes farbiges Symbol und lassen sich herunterladen. Bei Fusion, SolidCraft und FreeCAD zeigt die Kachel das Bauteil, wenn in der Datei ein Vorschaubild steckt. In der Detailansicht jeder Datei stehen Urheber, Lizenz und Quelle, soweit sie in der Datei oder in einer `LICENSE.txt` daneben angegeben sind, zum Beispiel bei Modellen von MakerWorld und Thingiverse. Fehlen sie, lassen sie sich für einen ganzen Ordner oder eine einzelne Datei eintragen. Die Druckdateien bleiben dabei unverändert. Die Symbole sind selbst gezeichnet, alle Programmnamen gehören ihren jeweiligen Inhabern.
+
+![CAD-Dateien mit Bauteilbild und Symbol](bilder/cad-vorschau.png)
 
 ## Rundgang mit Bildern
 
@@ -274,6 +301,12 @@ Vor jeden Befehl gehört `docker exec -it stl-copilot`. Namen mit Leerzeichen se
 Unter **Einstellungen → MakerWorld** lässt sich das eigene Bambu-Konto eintragen, als Profilname, Kontonummer oder Link zu einem eigenen Modell. Ein Passwort ist nicht nötig, gelesen werden nur öffentliche Angaben. STL-Copilot zeigt dann bei jedem Projekt, ob es schon veröffentlicht ist, und filtert die Projekte danach. Zugeordnet wird über Dateinamen und genaue Dateigrößen, auf Wunsch auch von Hand.
 
 Fehlt einem Projekt die Beschreibung, kann STL-Copilot die von MakerWorld als md-Datei in den Ordner legen, per Knopf oder automatisch. Vorhandene Beschreibungen werden nie überschrieben. Der Abgleich läuft einmal am Tag und nur, solange ein Konto eingetragen ist.
+
+![Projekt mit Schild „Auf MakerWorld“ und übernommener Beschreibung](bilder/makerworld-projekt.png)
+
+| Konto eintragen | Urheber und Lizenz |
+|:---:|:---:|
+| ![Einstellungen für MakerWorld](bilder/einstellungen-makerworld.png) | ![Urheber und Lizenz in der Detailansicht](bilder/urheber.png) |
 
 ## Aktualisieren und sichern
 

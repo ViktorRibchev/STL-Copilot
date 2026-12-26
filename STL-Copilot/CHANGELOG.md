@@ -1,0 +1,55 @@
+# Änderungen
+
+Alle Versionen von STL-Copilot, die neueste zuerst. So aktualisierst du: **Menü → Update** oder [Anleitung](README.md#aktualisieren-und-sichern).
+
+## 1.6.1 · 26.12.2026
+
+- Während des ersten Abgleichs mit MakerWorld zeigt jedes Projekt den Fortschritt statt „nicht gefunden“
+- Das Bambu-Konto lässt sich auch über den Profilnamen eintragen, wenn es in den eigenen Projektdateien steht
+
+## 1.6.0 · 26.12.2026
+
+- Neu: Abgleich mit dem eigenen MakerWorld-Profil, ohne Passwort
+- Neu: Schild „Auf MakerWorld“ und Filter „Veröffentlicht“ und „Nicht veröffentlicht“
+- Neu: Beschreibung von MakerWorld als md-Datei in den Projektordner legen, per Knopf oder automatisch
+- Listen merken sich beim Zurückgehen die Stelle
+- Die Seite „Unterstützen“ zeigt am PC einen QR-Code
+
+## 1.5.9 · 26.12.2026
+
+- Urheber, Lizenz und Quelle lassen sich für Ordner und einzelne Dateien eintragen, die Druckdateien bleiben unverändert
+
+## 1.5.8 · 26.12.2026
+
+- Urheber, Lizenz und Quelle stehen in der Detailansicht, soweit sie in den Dateien angegeben sind
+
+## 1.5.7 · 26.12.2026
+
+- Kacheln zeigen das echte Bauteil aus Fusion-, SolidCraft- und FreeCAD-Dateien, wenn darin ein Vorschaubild steckt
+- Deutliche Meldung bei der Suche nach Updates
+
+## 1.5.6 · 26.12.2026
+
+- Eigene farbige Symbole für Dateien aus CAD-Programmen
+
+## 1.5.5 · 26.12.2026
+
+- Klarerer Hinweis zum Aktualisieren von Hand
+
+## 1.5.4 · 26.12.2026
+
+- Neu: Menüpunkt „Update“ mit Installation per Knopfdruck
+
+## 1.5.3 · 26.12.2026
+
+- Der Ordner mit den Druckdateien wird beim ersten Start im Browser ausgewählt
+- Willkommensfenster für den Einstieg
+
+## 1.5.2 · 26.12.2026
+
+- Druckzeit, Gewicht und Filament aus 3MF- und G-Code-Dateien
+- Fertiges Image auf GitHub, zur Installation reicht die Compose-Datei
+
+## 1.5.1 · 25.12.2026
+
+- Erste veröffentlichte Version
