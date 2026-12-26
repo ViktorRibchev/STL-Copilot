@@ -746,11 +746,46 @@ def print_info(eid: int, user=User):
     return {"print": info, "short": printinfo.short(info)}
 
 
+class OriginBody(BaseModel):
+    author: str = Field("", max_length=200)
+    license: str = Field("", max_length=300, description="Freier Text oder Kürzel wie CC BY-NC")
+    source: str = Field("", max_length=1000, description="Freier Text oder Internetadresse")
+
+
+def origin_of(e, user):
+    out = origin.get(disk(e), e, lambda r: scanner.read_text(disk(r), 100_000))
+    return {**out, "can_edit": bool(user["can_write"])}
+
+
+def save_origin(e, body, user):
+    if not user["can_write"]:
+        raise HTTPException(403, "keine_schreibrechte")
+    origin.save(e, body.model_dump())
+    return origin_of(e, user)
+
+
 @api.get("/files/{eid}/origin", tags=["Dateien"])
 def file_origin(eid: int, user=User):
-    """Urheber, Lizenz und Quelle, soweit sie in der Datei oder in einer Lizenzdatei daneben stehen."""
-    e = entry(eid, False)
-    return origin.get(disk(e), e, lambda r: scanner.read_text(disk(r), 100_000))
+    """Urheber, Lizenz und Quelle: von Hand eingetragen, aus der Datei oder vom nächsten Ordner mit Angaben."""
+    return origin_of(entry(eid, False), user)
+
+
+@api.put("/files/{eid}/origin", tags=["Dateien"])
+def save_file_origin(eid: int, body: OriginBody, user=User):
+    """Angaben zu einer Datei eintragen, ohne die Datei zu ändern. Alles leer entfernt den Eintrag."""
+    return save_origin(entry(eid, False), body, user)
+
+
+@api.get("/folders/{eid}/origin", tags=["Bibliothek"])
+def folder_origin(eid: int, user=User):
+    """Urheber, Lizenz und Quelle eines Ordners."""
+    return origin_of(entry(eid, True), user)
+
+
+@api.put("/folders/{eid}/origin", tags=["Bibliothek"])
+def save_folder_origin(eid: int, body: OriginBody, user=User):
+    """Angaben für alles in diesem Ordner eintragen. Alles leer entfernt den Eintrag."""
+    return save_origin(entry(eid, True), body, user)
 
 
 @api.get("/files/{eid}/plates/{n}", tags=["Dateien"])

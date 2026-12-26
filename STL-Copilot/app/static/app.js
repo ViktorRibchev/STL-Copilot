@@ -267,21 +267,53 @@ function printLine(e) {
   else return '';
   return box;
 }
-async function originPanel(e, box, alive) {
-  let o; try { o = await api(`/files/${e.id}/origin`); } catch { return; }
+const outLink = (text, url) => url ? h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, text) : text;
+const LICENSES = ['CC0', 'CC BY', 'CC BY-SA', 'CC BY-NC', 'CC BY-NC-SA', 'CC BY-ND', 'CC BY-NC-ND'];
+function licenseTerms(code) {
+  const parts = (code || '').toLowerCase().split(/[ -]/), known = ['by', 'nc', 'nd', 'sa', 'cc0'].filter(x => parts.includes(x));
+  return known.length > 0 && h('ul', { class: 'terms' }, known.map(x => h('li', null, t('cc_' + x))));
+}
+// Eintragen von Hand: gespeichert wird nur in STL-Copilot, die Druckdateien bleiben unverändert
+function editOrigin(e, o, done) {
+  const own = o.own || {}, url = `/${e.is_dir ? 'folders' : 'files'}/${e.id}/origin`, hint = k => !own[k] && (k === 'license' ? o.license?.code || o.license?.text : k === 'source' ? o.source_url || o.source : o.author) || '';
+  const author = h('input', { type: 'text', maxLength: 200, value: own.author || '', placeholder: hint('author') }), source = h('input', { type: 'text', maxLength: 1000, value: own.source || '', placeholder: hint('source') || 'https://…' });
+  const custom = own.license && !LICENSES.includes(own.license), other = h('input', { type: 'text', maxLength: 300, value: custom ? own.license : '', 'aria-label': t('license') }), terms = h('div', null);
+  const lic = h('select', { onchange: () => show() }, h('option', { value: '' }, hint('license') ? t('or_as_is', hint('license')) : t('or_no_license')), LICENSES.map(l => h('option', { value: l }, l)), h('option', { value: '*' }, t('or_other')));
+  const show = () => { other.hidden = lic.value !== '*'; terms.replaceChildren(licenseTerms(lic.value) || ''); };
+  lic.value = custom ? '*' : own.license || ''; show();
+  const save = body => guard(async ev => { ev?.preventDefault(); const r = await api(url, { method: 'PUT', body: body || { author: author.value, license: lic.value === '*' ? other.value : lic.value, source: source.value } }); dlg.close(); toast(t('saved')); done(r); });
+  const dlg = h('dialog', { class: 'welcome', 'aria-labelledby': 'origin-h', onclose: () => dlg.remove() }, h('form', { class: 'origin-form', onsubmit: save() },
+    h('h2', { id: 'origin-h' }, t('origin')), h('p', { class: 'muted' }, t(e.is_dir ? 'or_for_folder' : 'or_for_file', e.name)),
+    field(t('or_author'), author), field(t('license'), lic), other, terms, field(t('source'), source, t('or_source_hint')), h('p', { class: 'muted small' }, t('or_safe')),
+    h('div', { class: 'welcome-foot' }, o.own ? h('button', { type: 'button', class: 'btn ghost', onclick: save({}) }, t('or_remove')) : h('span', null), h('div', null, h('button', { type: 'button', class: 'btn', onclick: () => dlg.close() }, t('cancel')), h('button', { class: 'btn primary' }, t('save'))))));
+  dlg.addEventListener('keydown', ev => ev.stopPropagation());
+  document.body.append(dlg); dlg.showModal(); author.focus();
+}
+const originBtn = (e, o, done) => o.can_edit && h('button', { type: 'button', class: 'btn small', onclick: () => editOrigin(e, o, done) }, icon('edit'), t(o.own ? 'edit' : 'or_add'));
+function originLine(e) {
+  const box = h('div', { class: 'origin-line' });
+  const draw = o => {
+    const l = o.license, facts = [[t('or_author'), o.author], [t('license'), l && outLink(l.code || l.text, l.url)], [t('source'), o.source && outLink(o.source, o.source_url)]].filter(x => x[1]);
+    box.replaceChildren(...facts.map(([k, v]) => h('span', null, h('small', null, k), ' ', v)), ...[o.folder_id && o.folder_id !== e.id && h('small', null, t('or_folder'), ' ', h('a', { href: '#/o/' + o.folder_id }, o.folder)),
+      originBtn(e, o, draw)].filter(Boolean));
+  };
+  api(`/folders/${e.id}/origin`).then(draw).catch(() => {}); return box;
+}
+async function originPanel(e, box, alive, o) {
+  try { o ||= await api(`/files/${e.id}/origin`); } catch { return; }
   if (!alive()) return;
-  const link = (text, url) => url ? h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, text) : text;
-  const list = h('dl', { class: 'info' }), row = (k, ...v) => v[0] && list.append(h('dt', null, t(k)), h('dd', null, ...v));
-  const l = o.license, parts = l?.code?.toLowerCase().split(/[ -]/) || [];
-  row('or_author', o.author && link(o.author, o.author_url));
-  row('or_account', o.account && link(o.account, o.author_url), h('small', null, t('or_account_hint')));
+  const list = h('dl', { class: 'info' }), row = (k, ...v) => v[0] && list.append(h('dt', null, t(k)), h('dd', null, ...v.filter(Boolean)));
+  const l = o.license, change = originBtn(e, o, r => originPanel(e, box, alive, r));
+  row('or_author', o.author && outLink(o.author, o.author_url));
+  row('or_account', o.account && outLink(o.account, o.author_url), h('small', null, t('or_account_hint')));
   row('or_company', o.company); row('or_editor', o.editor !== o.author && o.editor); row('copyright', o.copyright);
-  row('license', l && link(l.code || l.text, l.url), l?.code && h('ul', { class: 'terms' }, ['by', 'nc', 'nd', 'sa', 'cc0'].filter(x => parts.includes(x)).map(x => h('li', null, t('cc_' + x)))));
-  row('source', o.source && link(o.source, o.source_url)); row('profile', o.title); row('made_with', o.app); row('camera', o.camera); row('created', o.created);
+  row('license', l && outLink(l.code || l.text, l.url), l && licenseTerms(l.code));
+  row('source', o.source && outLink(o.source, o.source_url)); row('profile', o.title); row('made_with', o.app); row('camera', o.camera); row('created', o.created);
   const known = o.author || o.account || o.company || o.copyright || l || o.source;
   // Bei Fotos und Texten ist es normal, dass nichts drinsteht
-  if (!known && !['mesh', 'gcode', 'cad'].includes(e.kind)) return;
-  box.replaceChildren(h('h3', null, t('origin')), ...[!known && h('p', { class: 'muted small' }, t('or_none')), list.children.length > 0 && list, o.file && h('p', { class: 'muted small' }, t('or_file', o.file))].filter(Boolean));
+  if (!known && !['mesh', 'gcode', 'cad'].includes(e.kind)) { box.replaceChildren(change || ''); return; }
+  box.replaceChildren(h('h3', null, t('origin')), ...[!known && h('p', { class: 'muted small' }, t('or_none')), list.children.length > 0 && list, o.file && h('p', { class: 'muted small' }, t('or_file', o.file)),
+    o.folder_id && h('p', { class: 'muted small' }, t('or_folder'), ' ', o.folder), change].filter(Boolean));
 }
 async function printPanel(e, box, alive) {
   let p; try { p = (await api(`/files/${e.id}/print`)).print; } catch { return; }
@@ -375,7 +407,7 @@ async function folderPage(id) {
   return h('div', null,
     h('nav', { class: 'crumbs', 'aria-label': t('path') }, h('a', { href: '#/' }, t('overview')), trail.map(c => [h('span', null, '/'), h('a', { href: '#/o/' + c.id }, c.name)])),
     h('div', { class: 'head' }, h('div', { class: 'title' }, h('h1', null, f.name), starBtn(f)), h('div', { class: 'head-tools' }, f.files ? downloadLink(f) : '', viewBar(draw, guard(async () => { data = await api(`/folders/${id}?sort=${prefs.sort}`); draw(); })))),
-    h('div', { class: 'folder' }, descriptionBox(f, data.description, data.entries), box));
+    h('div', { class: 'folder' }, descriptionBox(f, data.description, data.entries), originLine(f), box));
 }
 function descriptionBox(folder, d, entries) {
   const box = h('section', { class: 'desc' });

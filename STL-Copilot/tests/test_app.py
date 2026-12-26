@@ -469,13 +469,42 @@ def test_origin(env):
     assert (s["author"], s["company"], s["app"], s["created"]) == ("Eva O'Neil", "Firma (X)", "CAD 1", "2024-05-01")
     assert get("teil.scad")["author"] == "Kim" and get("teil.scad")["license"]["url"].endswith("/by-sa/3.0/")
     assert get("teil.fcstd")["author"] == "Lou"
-    assert get("defekt.3mf") == {}
+    assert get("defekt.3mf") == {"can_edit": True}
     (d.parent / "LICENSE.txt").write_text("This thing was created by Thingiverse user kim, and is licensed under Creative Commons - Attribution - Non-Commercial.")
     (d.parent / "README.txt").write_text("x by kim on Thingiverse: https://www.thingiverse.com/thing:99")
     scanner.scan_all()
     t = get("defekt.3mf")
     assert (t["author"], t["license"]["code"], t["source_url"]) == ("kim", "CC BY-NC", "https://www.thingiverse.com/thing:99")
     assert get("mw.3mf")["author"] == "M&M"
+
+    # von Hand: Datei vor Dateiinhalt vor nächstem Ordner
+    before = {p: p.read_bytes() for p in halter.parent.rglob("*") if p.is_file()}
+    folders = {e["name"]: e["id"] for e in find(c, q="herkunft") + c.get("/api/v1/folders").json() if e["is_dir"]}
+
+    def put(kind, i, code=200, **body):
+        r = c.put(f"/api/v1/{kind}/{i}/origin", headers=H, json=body)
+        assert r.status_code == code
+        return r.json()
+    put("folders", folders["Werkstatt"], author="Ich", license="CC BY")
+    assert get("defekt.3mf")["author"] == "kim" and get("mw.3mf")["author"] == "M&M"
+    stl_id = find(c, q="teil 10")[0]["id"]
+    o = c.get(f"/api/v1/files/{stl_id}/origin").json()
+    assert (o["author"], o["license"]["code"], o["folder"]) == ("Ich", "CC BY", "Werkstatt")
+    put("folders", folders["Herkunft"], author="Neu")
+    t = get("defekt.3mf")
+    assert (t["author"], t["license"]["code"]) == ("Neu", "CC BY-NC")
+    o = put("files", ids["mw.3mf"], author="  Eva  ", source="https://www.example.org/a?b=1")
+    assert (o["author"], o["source"], o["source_url"]) == ("Eva", "example.org", "https://www.example.org/a?b=1")
+    assert "author_url" not in o and o["license"]["code"] == "CC BY-NC-ND" and o["own"]["author"] == "Eva"
+    assert "source_url" not in put("files", ids["mw.3mf"], source="javascript:alert(1)")
+    assert "own" not in put("files", ids["mw.3mf"]) and get("mw.3mf")["author"] == "M&M"
+    scanner.scan_all()
+    assert c.get(f"/api/v1/files/{stl_id}/origin").json()["author"] == "Ich"
+    put("folders", ids["mw.3mf"], 404)
+    assert before == {p: p.read_bytes() for p in halter.parent.rglob("*") if p.is_file()}
+    db.run("UPDATE users SET role='leser'")
+    put("files", ids["mw.3mf"], 403, author="x")
+    assert get("mw.3mf")["can_edit"] is False
 
 
 def test_login_limit(env):

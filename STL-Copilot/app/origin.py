@@ -150,47 +150,98 @@ READ = {".3mf": _from_3mf, ".gcode.3mf": _from_3mf, ".stl": _from_stl, ".step": 
         **dict.fromkeys((".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff"), _from_image)}
 
 
-def _from_folder(entry, read):
+def _license_file(folder, read):
     """Thingiverse und andere legen Lizenz und Quelle als Textdatei neben die Modelle."""
-    folder = db.one("SELECT id,parent,name FROM entries WHERE id=?", entry["parent"])
-    for _ in range(3):
+    near = db.all_("SELECT * FROM entries WHERE parent=? AND is_dir=0 AND size BETWEEN 1 AND 200000", folder["id"])
+    near = {r["name"].lower().rsplit(".", 1)[0]: r for r in near if r["ext"] in (".txt", ".md", "")}
+    lic = near.get("license") or near.get("licence") or near.get("lizenz")
+    if not lic:
+        return {}
+    text = read(lic)
+    out = {"file": lic["name"], "file_id": lic["id"]}
+    thing = re.search(r"created by Thingiverse user (.+?), and is licensed under (.+?)\.?\s*$", text, re.S)
+    if not thing:
+        return out | {"license": next((x for x in map(_clean, text.splitlines()) if x), None)}
+    link = re.search(r"https?://(?:www\.)?thingiverse\.com/thing:\d+", read(near["readme"]) if "readme" in near else "")
+    lic_text = _clean(thing[2])
+    return out | {"author": _clean(thing[1]), "source": "Thingiverse", "source_url": link[0] if link else None,
+                  "license": "Creative Commons" if fold(lic_text or "") == "cc" else lic_text}
+
+
+FIELDS = ("author", "license", "source")
+
+
+def note(entry):
+    """Von Hand eingetragene Angaben; sie liegen nur in der Datenbank, nie in den Druckdateien."""
+    r = db.one("SELECT author,license,source FROM origin_notes WHERE lib=? AND rel=?", entry["lib"], entry["rel"])
+    return {k: v for k, v in (r or {}).items() if v}
+
+
+def save(entry, values):
+    values = {k: " ".join(values.get(k, "").split()) for k in FIELDS}
+    if any(values.values()):
+        db.run("INSERT OR REPLACE INTO origin_notes(lib,rel,author,license,source) VALUES(?,?,?,?,?)",
+               entry["lib"], entry["rel"], *(values[k] for k in FIELDS))
+    else:
+        db.run("DELETE FROM origin_notes WHERE lib=? AND rel=?", entry["lib"], entry["rel"])
+
+
+def _over(base, top):
+    """`top` geht vor. Links und Konten gehören zum alten Namen und fallen dann weg."""
+    out = dict(base)
+    if top.get("author"):
+        out.pop("author_url", None)
+        out.pop("account", None)
+    if top.get("source"):
+        out.pop("source_url", None)
+    out.update({k: v for k, v in top.items() if v})
+    if top.get("source") and re.match(r"https?://[^/\s]+", top["source"]):
+        out["source_url"] = top["source"]
+        out["source"] = re.sub(r"^https?://(?:www\.)?([^/]+).*$", r"\1", top["source"])
+    return out
+
+
+def _inherited(folder_id, read, near_only=False):
+    """Der nächste Ordner nach oben, der Angaben hat, gilt als Ganzes: so mischen sich keine fremden Lizenzen."""
+    near = True
+    while folder_id:
+        folder = db.one("SELECT * FROM entries WHERE id=?", folder_id)
         if not folder:
             break
-        near = db.all_("SELECT * FROM entries WHERE parent=? AND is_dir=0 AND size BETWEEN 1 AND 200000", folder["id"])
-        near = {r["name"].lower().rsplit(".", 1)[0]: r for r in near if r["name"].lower().endswith((".txt", ".md")) or "." not in r["name"]}
-        lic = near.get("license") or near.get("licence") or near.get("lizenz")
-        if lic:
-            text = read(lic)
-            thing = re.search(r"created by Thingiverse user (.+?), and is licensed under (.+?)\.?\s*$", text, re.S)
-            out = {"file": lic["name"], "file_id": lic["id"]}
-            if thing:
-                link = re.search(r"https?://(?:www\.)?thingiverse\.com/thing:\d+", read(near["readme"]) if "readme" in near else "")
-                name = _clean(thing[1])
-                lic_text = _clean(thing[2])
-                out |= {"author": name, "license": "Creative Commons" if fold(lic_text or "") == "cc" else lic_text,
-                        "source": "Thingiverse", "source_url": link[0] if link else None}
-            else:
-                first = next((x for x in map(_clean, text.splitlines()) if x), None)
-                out["license"] = first
-            return out
-        if fold(folder["name"]) not in PART_DIRS:
+        own, lic = note(folder), {}
+        if near:
+            try:
+                lic = _license_file(folder, read)
+            except OSError as err:
+                log.info("Lizenzdatei nicht lesbar: %r", err)
+        if own or lic:
+            return _over(lic, own) | ({"folder": folder["name"], "folder_id": folder["id"]} if own else {})
+        near = near and fold(folder["name"]) in PART_DIRS
+        if near_only and not near:
             break
-        folder = db.one("SELECT id,parent,name FROM entries WHERE id=?", folder["parent"]) if folder["parent"] else None
+        folder_id = folder["parent"]
     return {}
 
 
 def get(path, entry, read):
-    """Alle Angaben ohne leere Felder; `read` liefert den Text eines anderen Eintrags."""
-    info = {}
-    if entry["size"] and entry["ext"] in READ:
+    """Alle Angaben ohne leere Felder; `read` liefert den Text eines anderen Eintrags.
+    Reihenfolge: eigener Eintrag, Inhalt der Datei, nächster Ordner mit Angaben."""
+    info, own = {}, note(entry)
+    if not entry["is_dir"] and entry["size"] and entry["ext"] in READ:
         try:
-            info = READ[entry["ext"]](path)
+            info = {k: v for k, v in READ[entry["ext"]](path).items() if v}
         except Exception as err:
             log.info("Keine Herkunft für %s: %r", entry["rel"], err)
-    try:
-        for k, v in _from_folder(entry, read).items():
-            info[k] = info.get(k) or v
-    except OSError as err:
-        log.info("Lizenzdatei nicht lesbar: %r", err)
+    if entry["is_dir"]:
+        try:
+            info = _license_file(entry, read)
+        except OSError as err:
+            log.info("Lizenzdatei nicht lesbar: %r", err)
+        if not info and not own:
+            info = _inherited(entry["parent"], read)
+    elif not info.get("author") and not info.get("license"):
+        info = _over(info, _inherited(entry["parent"], read, near_only=bool(info.get("source"))))
+    info = _over(info, own)
     info["license"] = license_info(info.get("license"))
+    info["own"] = own
     return {k: v for k, v in info.items() if v}
