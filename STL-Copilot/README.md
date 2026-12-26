@@ -4,7 +4,7 @@
 
 **Deine 3D-Druck-Sammlung im Browser.** STL-Copilot zeigt die Ordner auf deinem NAS oder Server als Projekte: mit drehbaren 3D-Vorschauen, Beschreibungen, Suche, Download und direktem Öffnen im Slicer.
 
-Version 1.5.4 · Entwickelt von [ossilampe](https://github.com/ossilampe) · Läuft in einem einzigen Docker-Container
+Version 1.5.5 · Entwickelt von [ossilampe](https://github.com/ossilampe) · Läuft in einem einzigen Docker-Container
 
 ![Projekte mit 3D-Vorschau](bilder/projekte-dunkel.png)
 
@@ -295,14 +295,14 @@ Dafür braucht es einen kleinen Helfer, weil sich ein Container nicht selbst aus
 
 Einmal am Tag fragt STL-Copilot bei GitHub nach der neuesten Version. Mit `UPDATE_CHECK: "0"` unter `environment` schaltest du das ab.
 
-**Aktualisieren von Hand:**
+**Aktualisieren von Hand:** Auf dem Server im Ordner der Compose-Datei ausführen, nicht in der Konsole des Containers.
 
 ```bash
 docker compose pull
 docker compose up -d
 ```
 
-Möchtest du bei einer festen Version bleiben, schreibe statt `latest` zum Beispiel `1.5.4`.
+Möchtest du bei einer festen Version bleiben, schreibe statt `latest` zum Beispiel `1.5.5`.
 
 **Sichern:** Container stoppen, die Daten in eine Datei packen, wieder starten.
 
