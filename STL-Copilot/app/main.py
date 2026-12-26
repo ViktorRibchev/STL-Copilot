@@ -785,6 +785,7 @@ def folder_models(e):
     if not e["rel"] or not makerworld.config()["uid"]:
         return None
     return {"models": makerworld.of_folder(e), "maybe": makerworld.of_folder(e, "('vielleicht')"),
+            "running": makerworld.state["running"], "done": makerworld.state["done"], "total": makerworld.state["total"],
             "checked": bool(makerworld.state["finished"] or db.one("SELECT 1 FROM mw_models"))}
 
 

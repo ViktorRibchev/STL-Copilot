@@ -304,9 +304,16 @@ function modelLine(f, data) {
   const btn = (k, onclick, cls = '') => me.can_write && h('button', { type: 'button', class: 'btn small ' + cls, onclick }, t(k));
   const row = (x, sure) => h('div', { class: 'mw-row' }, h('span', { class: 'tag pub' + (sure ? '' : ' maybe') }, sure ? icon('check') : '', t(sure ? 'mw_tag' : 'mw_maybe')), outLink(x.title, x.url),
     sure && h('small', null, [x.created && t('mw_since', date(x.created)), t('mw_downloads', nf(x.downloads))].filter(Boolean).join(' · ')), h('span', { class: 'mw-tools' }, !sure && btn('mw_fits', put(x.id, true)), btn(sure ? 'mw_unlink' : 'mw_not', put(x.id, false), 'ghost')));
-  return h('section', { class: 'mw-line' }, m.models.map(x => row(x, true)), !m.models.length && m.maybe.map(x => row(x, false)),
-    !m.models.length && !m.maybe.length && h('div', { class: 'mw-row' }, h('span', { class: 'muted' }, t(m.checked ? 'mw_none' : 'mw_wait')), h('span', { class: 'mw-tools' }, m.checked && btn('mw_assign', pick))),
+  // Während des Abgleichs von selbst nachsehen, bis das Modell gefunden oder alles geprüft ist
+  if (m.running && !m.models.length) setTimeout(async () => {
+    if (!box.isConnected) return;
+    try { data.makerworld = (await api('/folders/' + f.id)).makerworld; } catch { return; }
+    if (box.isConnected) box.replaceWith(modelLine(f, data));
+  }, 4000);
+  const box = h('section', { class: 'mw-line' }, m.models.map(x => row(x, true)), !m.models.length && m.maybe.map(x => row(x, false)),
+    !m.models.length && !m.maybe.length && h('div', { class: 'mw-row' }, h('span', { class: 'muted' }, m.running ? t('mw_running', m.done, m.total) : t(m.checked ? 'mw_none' : 'mw_wait')), h('span', { class: 'mw-tools' }, m.checked && !m.running && btn('mw_assign', pick))),
     m.models.length > 0 && !data.description.file && data.description.can_edit && h('div', { class: 'mw-row' }, h('span', { class: 'muted' }, t('mw_md_text')), h('span', { class: 'mw-tools' }, btn('mw_md', guard(async () => { await api(`/folders/${f.id}/makerworld/description`, { method: 'POST' }); toast(t('saved')); route(); })))));
+  return box;
 }
 async function makerworldTab() {
   const box = h('div', null), d = await api('/makerworld');

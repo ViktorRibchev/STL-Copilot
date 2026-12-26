@@ -73,6 +73,14 @@ def resolve(text):
         return int(who["uid"]), who.get("name") or str(who["uid"])
     uid = re.fullmatch(r"\d{4,20}", text) or re.search(r"makerworld\.com/(?:[a-z-]+/)?u/(\d{4,20})", text)
     if not uid:
+        # Einen Namen kann MakerWorld nicht nachschlagen, aber mit dem Konto aus den eigenen Projekten vergleichen
+        name = re.search(r"makerworld\.com/(?:[a-z-]+/)?@([^/?#\s]+)", text) or re.fullmatch(r"@?([^/?#\s@]+)", text)
+        own = guess_account()
+        if name and own:
+            hits = fetch(f"/published/{own}/design?limit=1&offset=0").get("hits") or [{}]
+            who = hits[0].get("designCreator") or {}
+            if fold(name[1]) in {fold(str(who.get(k) or "")) for k in ("name", "handle")}:
+                return int(own), who["name"]
         raise Refused("mw_name")
     uid = int(uid[uid.lastindex or 0])
     hits = fetch(f"/published/{uid}/design?limit=1&offset=0").get("hits") or []
@@ -150,6 +158,8 @@ def sync(write=None):
                    d.get("license") or "", _time(d.get("createTime")), 0, d.get("summary") or "", json.dumps(files),
                    json.dumps(pics), json.dumps([x for x in d.get("tags") or [] if isinstance(x, str)]))
             state["done"] += 1
+            if state["done"] % 10 == 0:
+                match()  # schon Gefundenes gleich zeigen
             time.sleep(PAUSE)
         for i, h in items.items():
             db.run("UPDATE mw_models SET downloads=? WHERE id=?", int(h.get("downloadCount") or 0), i)

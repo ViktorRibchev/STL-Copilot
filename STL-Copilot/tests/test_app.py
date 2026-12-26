@@ -548,6 +548,16 @@ def test_makerworld(env, monkeypatch):
     pub = c.get("/api/v1/entries?projects=true&published=true").json()
     assert [e["name"] for e in pub["entries"]] == [halter.name] and pub["entries"][0]["published"] and pub["makerworld"]
     assert halter.name not in [e["name"] for e in c.get("/api/v1/entries?projects=true&published=false").json()["entries"]]
+    # Name statt Nummer: gilt, wenn er zum Konto in den eigenen Projekten gehört
+    monkeypatch.setattr(mw, "guess_account", lambda: "4711")
+    for text in ("Eva", "@eva", "https://makerworld.com/de/@Eva/upload"):
+        assert mw.resolve(text) == (4711, "Eva")
+    with pytest.raises(mw.Refused):
+        mw.resolve("jemand")
+    mw.state.update(running=True, done=2, total=3)
+    f = c.get(f"/api/v1/folders/{by[2][0]['id']}").json()["makerworld"]
+    assert (f["running"], f["done"], f["total"]) == (True, 2, 3)
+    mw.state["running"] = False
     # zweiter Lauf fragt nur noch die Liste ab
     calls.clear()
     mw.sync()
