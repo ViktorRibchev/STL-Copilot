@@ -13,6 +13,7 @@ input[type=range],input[type=color]{padding:0;border:0;background:none;accent-co
 .btn{display:inline-flex;align-items:center;gap:7px;min-height:38px;padding:6px 13px;border:1px solid var(--line);border-radius:7px;background:var(--panel);text-decoration:none;cursor:pointer;white-space:nowrap}
 .btn:hover{border-color:var(--soft)}.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:600}.btn.primary:hover{filter:brightness(1.07)}
 .btn.ghost{background:none;border-color:transparent}.btn.ghost:hover{background:var(--stage)}.btn.small{min-height:32px;padding:3px 10px;font-size:.88rem}.btn.danger{color:var(--bad)}.btn[aria-pressed=true]{background:var(--stage2);border-color:var(--soft)}
+.icon.program{stroke:none}.icon.program text{fill:#fff;stroke:none;font:700 11.5px system-ui,sans-serif;letter-spacing:-.4px}.program-tile{display:grid;justify-items:center;gap:8px;color:var(--soft);font-size:.9rem;font-weight:600}.stage.blank .icon.program{width:64px;height:64px}
 .icon-btn{display:inline-grid;place-items:center;width:36px;height:36px;border:0;border-radius:7px;background:none;color:var(--soft);cursor:pointer}.icon-btn:hover{background:var(--stage2);color:var(--ink)}
 .star.on{color:var(--accent)}.star.on .icon{fill:currentColor}
 .segment{display:inline-flex;border:1px solid var(--line);border-radius:7px;background:var(--panel);overflow:hidden;max-width:100%}

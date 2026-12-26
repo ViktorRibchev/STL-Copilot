@@ -40,6 +40,18 @@ function icon(name) {
   s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); s.classList.add('icon');
   const p = document.createElementNS(s.namespaceURI, 'path'); p.setAttribute('d', ICONS[name] || ICONS.other); s.append(p); return s;
 }
+// Eigene Symbole für CAD-Programme: Farbe und Kürzel, bewusst keine Originallogos
+const PROGRAMS = [['Fusion', 'F', '#e8690b', 'f3d f3z'], ['SolidCraft', 'SC', '#2563c9', 'sc scprt scasm scdwg scdwgt solidcraft'], ['FreeCAD', 'FC', '#b3262b', 'fcstd'], ['Blender', 'B', '#23527c', 'blend'],
+  ['SketchUp', 'SU', '#0b7d78', 'skp'], ['SolidWorks', 'SW', '#8f1d3f', 'sldprt sldasm slddrw'], ['Inventor', 'I', '#8a6100', 'ipt iam'], ['Shapr3D', 'S3', '#5b46c9', 'shapr'], ['Rhino', 'Rh', '#4b5563', '3dm'],
+  ['OpenSCAD', 'OS', '#6b6a12', 'scad'], ['AutoCAD', 'A', '#a3231f', 'dwg'], ['DXF', 'DX', '#3f6212', 'dxf'], ['IGES', 'IG', '#475569', 'iges igs']];
+const programOf = e => e.is_dir ? null : PROGRAMS.find(p => p[3].split(' ').includes((e.ext || '').slice(1)));
+function fileIcon(e) {
+  const p = programOf(e); if (!p) return icon(e.is_dir ? 'folder' : e.kind);
+  const el = (tag, at, text) => { const x = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const [k, v] of Object.entries(at)) x.setAttribute(k, v); if (text) x.textContent = text; return x; };
+  const s = el('svg', { viewBox: '0 0 24 24', class: 'icon program', role: 'img', 'aria-label': p[0] });
+  s.append(el('title', {}, p[0]), el('path', { d: 'M5 1h10l7 7v11a4 4 0 0 1-4 4H5a4 4 0 0 1-4-4V5a4 4 0 0 1 4-4z', fill: p[2] }), el('path', { d: 'M15 1l7 7h-5a2 2 0 0 1-2-2z', fill: '#fff', 'fill-opacity': '.38' }),
+    el('text', { x: '11.500', y: '19', 'text-anchor': 'middle', 'font-size': p[1].length > 1 ? '11.500' : '14' }, p[1])); return s;
+}
 const iconBtn = (name, label, onclick, cls = '') => h('button', { type: 'button', class: 'icon-btn ' + cls, title: label, 'aria-label': label, onclick }, icon(name));
 
 async function api(path, { method = 'GET', body } = {}) {
@@ -200,7 +212,7 @@ async function watchScan(started) {
 // ------------------------------------------------------------ Vorschau-Flächen
 function thumbArea(e, cls = 'stage') {
   const box = h('div', { class: cls }), c = e.cover;
-  const blank = why => { box.replaceChildren(icon(e.is_dir ? 'folder' : e.kind)); box.classList.add('blank'); box.classList.remove('busy'); if (why) box.title = why; };
+  const blank = why => { const app = programOf(e); box.replaceChildren(app ? h('div', { class: 'program-tile' }, fileIcon(e), h('span', null, app[0])) : fileIcon(e)); box.classList.add('blank'); box.classList.remove('busy'); if (why) box.title = why; };
   if (!c || (c.kind === 'mesh' && prefs.previews === 'aus')) { blank(); return box; }
   if (c.kind === 'mesh' && prefs.previews === '3d' && webglOk()) {
     box.classList.add('busy', 'solid');
@@ -287,7 +299,7 @@ function entryList(rows, showPath) {
       h('p', { class: 'facts' }, h('span', { class: 'tag' }, typeName(e)), e.is_dir ? [h('span', null, t('nmodels', e.models)), h('span', null, t('nfiles', e.files))] : '', h('span', null, bytes(e.size)), h('span', null, date(e.mtime)), h('span', { class: 'dims' })), printLine(e))),
   h('div', { class: 'row-tools' }, starBtn(e), quickSlice(e), downloadLink(e, true)))));
   return h('div', { class: 'table-wrap' }, h('table', { class: 'list' }, h('thead', null, h('tr', null, h('th', null, t('name')), h('th', null, t('type')), h('th', { class: 'num' }, t('size')), h('th', { class: 'num' }, t('changed')), h('th', null))),
-    h('tbody', null, rows.map(e => h('tr', null, h('td', null, link(e, 'name', icon(e.is_dir ? 'folder' : e.kind), h('span', null, e.name, where(e) && h('small', null, where(e)), printLine(e)))), h('td', null, typeName(e)), h('td', { class: 'num' }, bytes(e.size)), h('td', { class: 'num' }, date(e.mtime)), h('td', { class: 'tools' }, starBtn(e), quickSlice(e), downloadLink(e, true)))))));
+    h('tbody', null, rows.map(e => h('tr', null, h('td', null, link(e, 'name', fileIcon(e), h('span', null, e.name, where(e) && h('small', null, where(e)), printLine(e)))), h('td', null, typeName(e)), h('td', { class: 'num' }, bytes(e.size)), h('td', { class: 'num' }, date(e.mtime)), h('td', { class: 'tools' }, starBtn(e), quickSlice(e), downloadLink(e, true)))))));
 }
 function viewBar(redraw, reload) {
   const views = h('div', { class: 'segment', role: 'group', 'aria-label': t('view') }, ['kacheln', 'details', 'liste'].map(v => h('button', { type: 'button', title: t('v_' + v), 'aria-label': t('v_' + v), 'aria-pressed': String(prefs.view === v), onclick: ev => {
@@ -417,7 +429,7 @@ function showFile() {
       h('div', { class: 'actions' }, slicersFor(e).map((s, i) => h('button', { type: 'button', class: 'btn' + (i ? '' : ' primary'), onclick: () => openSlicer(e, s) }, !i && icon('print'), t('open_in', SLICERS[s]))), downloadLink(e), onPhone && (e.kind === 'mesh' || e.kind === 'gcode') && h('p', { class: 'muted small' }, t('phone_hint')), h('a', { class: 'btn ghost', href: '#/o/' + e.parent, onclick: ev => { ev.preventDefault(); const to = '#/o/' + e.parent; closeViewer(true); history.replaceState(null, '', to); route(); } }, icon('folder'), t('open_folder'))), print, info));
   const alive = () => viewer === v && v.files[v.index] === e;
   if (/\.(3mf|gcode|gco|g)$/.test(e.ext)) printPanel(e, print, alive);
-  const none = msg => { if (alive()) pane.replaceChildren(h('div', { class: 'none' }, icon(e.kind), h('p', null, msg || t('no_preview')))); };
+  const none = msg => { if (alive()) pane.replaceChildren(h('div', { class: 'none' }, fileIcon(e), programOf(e) && h('p', null, h('strong', null, programOf(e)[0])), h('p', null, msg || t('no_preview')))); };
   const raw = `/api/v1/files/${e.id}/raw`;
   if (e.kind === 'mesh' || (e.kind === 'gcode' && e.ext !== '.bgcode')) showModel(e, pane, tools, fact, alive, none);
   else if (e.kind === 'image') pane.append(h('img', { class: 'full', src: raw + '?v=' + e.mtime, alt: e.name, onerror: () => none() }));

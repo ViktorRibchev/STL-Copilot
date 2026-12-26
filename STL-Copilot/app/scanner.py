@@ -20,7 +20,8 @@ KINDS = {
     "video": ".mp4 .webm .mov .m4v",
     "audio": ".mp3 .ogg .wav .m4a",
     "archive": ".zip",
-    "cad": ".f3d .f3z .fcstd .blend .skp .dxf .dwg .iges .igs .sldprt .sldasm .ipt .shapr .amf .ply",
+    "cad": ".f3d .f3z .fcstd .blend .skp .dxf .dwg .iges .igs .sldprt .sldasm .ipt .shapr .amf .ply "
+           ".sc .scprt .scasm .scdwg .scdwgt .solidcraft .slddrw .iam .3dm",
 }
 BY_EXT = {e: k for k, exts in KINDS.items() for e in exts.split()}
 DESC_ORDER = ["beschreibung.md", "readme.md", "description.md", "index.md"]
@@ -234,6 +235,12 @@ def scan_library(lib):
         _walk(lib, "", True)
         _aggregate(lib)
         db.run("UPDATE libraries SET status='ok', scanned=? WHERE id=?", int(time.time()), lib["id"])
+
+
+def reclassify():
+    """Schon eingelesene Dateien neu einordnen, wenn eine neue Version weitere Endungen kennt."""
+    for ext in KINDS["cad"].split():
+        db.run("UPDATE entries SET kind='cad' WHERE kind='other' AND ext=?", ext)
 
 
 def scan_all():

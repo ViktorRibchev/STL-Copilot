@@ -391,6 +391,16 @@ def test_update_socket(tmp_path, monkeypatch):
     assert update.ask("status") == {"state": "fertig", "text": "gut"}
 
 
+def test_reclassify(env):
+    c, _, halter = env
+    (halter / "teil.sc").write_bytes(b"x")
+    (halter / "teil.f3d").write_bytes(b"x")
+    scanner.scan_all()
+    db.run("UPDATE entries SET kind='other' WHERE ext='.sc'")
+    scanner.reclassify()
+    assert {e["kind"] for e in find(c, q="teil.sc") + find(c, q="teil.f3d")} == {"cad"}
+
+
 def test_login_limit(env):
     c, *_ = env
     c.cookies.clear()

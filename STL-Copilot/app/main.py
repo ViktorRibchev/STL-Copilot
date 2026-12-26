@@ -40,6 +40,7 @@ for _ext, _t in {".webp": "image/webp", ".md": "text/markdown", ".avif": "image/
 async def lifespan(_app):
     db.init()
     first_start()
+    scanner.reclassify()
     stop = threading.Event()
     t = threading.Thread(target=scanner.loop, args=(stop,), daemon=True)
     t.start()
