@@ -2,7 +2,7 @@ import { CardStage, Viewer, clearCards, loadGeometry, webglOk } from './stage.js
 import { HELP, errText, getLang, setLang, t } from './i18n.js';
 
 const DONATE = 'https://www.paypal.com/qrcodes/p2pqrc/UPCRG7TTXPNKC';
-const GITHUB = 'https://github.com/ossilampe';
+const GITHUB = 'https://github.com/ossilampe', PROJECT = 'https://github.com/ossilampe/Docker/tree/main/STL-Copilot';
 const DEFAULTS = { theme: 'system', accent: '#f28c1e', modelColor: '#f28c1e', lang: 'auto', view: 'kacheln', cardSize: 250, previews: '3d', spin: 'zeigen', perPage: 48, slicer: 'bambu', sort: 'name' };
 const SLICERS = { bambu: 'Bambu Studio', orca: 'OrcaSlicer' };
 const app = document.getElementById('app');
@@ -93,6 +93,7 @@ async function start() {
   if (me.must_change) return newPassword();
   shell(); route();
   if (me.role === 'admin' && !prefs.welcomeOff) welcome();
+  if (me.role === 'admin') api('/update').then(u => { if (u.newer) { document.querySelector('.menu > .btn')?.classList.add('news'); document.querySelector('.m-update')?.append(h('span', { class: 'badge' }, u.latest)); } }).catch(() => {});
 }
 // Beispiele: Laufwerk für die Compose-Datei und ein typischer Druckordner darauf
 const NAS = [['UGREEN', '/volume1', '/volume1/Name/3D'], ['Synology', '/volume1', '/volume1/3D-Druck'], ['QNAP', '/share/CACHEDEV1_DATA', '/share/CACHEDEV1_DATA/3D-Druck'],
@@ -145,9 +146,9 @@ let main, treeBox, kpis, scanLine;
 function shell() {
   const q = h('input', { type: 'search', placeholder: t('search'), 'aria-label': t('search') });
   let timer; q.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => { const v = q.value.trim(); if (v) go('#/liste?q=' + encodeURIComponent(v)); else if (location.hash.includes('q=')) go('#/'); }, 300); });
-  const items = [['settings', '#/einstellungen/darstellung'], ['help', '#/hilfe'], ['support', '#/spenden'], ['developer', '#/entwickler']];
+  const items = [['settings', '#/einstellungen/darstellung'], ...(me.role === 'admin' ? [['update', '#/update']] : []), ['help', '#/hilfe'], ['support', '#/spenden'], ['developer', '#/entwickler']];
   const pop = h('div', { class: 'popover', hidden: true }, h('div', { class: 'who' }, h('strong', null, me.name), h('span', { class: 'muted' }, t(me.role))),
-    items.map(([k, u]) => h('a', { href: u }, t(k))), h('button', { type: 'button', onclick: guard(async () => { await api('/logout', { method: 'POST' }); me = null; location.hash = ''; start(); }) }, t('logout')));
+    items.map(([k, u]) => h('a', { href: u, class: 'm-' + k }, t(k))), h('button', { type: 'button', onclick: guard(async () => { await api('/logout', { method: 'POST' }); me = null; location.hash = ''; start(); }) }, t('logout')));
   const menuBtn = h('button', { type: 'button', class: 'btn', 'aria-haspopup': 'true', onclick: e => { e.stopPropagation(); pop.hidden = !pop.hidden; } }, icon('menu'), h('span', { class: 'wide' }, t('menu')));
   document.addEventListener('click', () => { pop.hidden = true; });
   const side = h('aside', { class: 'side', id: 'side' });
@@ -306,12 +307,13 @@ async function route() {
   const id = ++run, [path, query] = hash.slice(1).split('?'), p = path.split('/').filter(Boolean), params = new URLSearchParams(query);
   if (shell.q && document.activeElement !== shell.q) shell.q.value = params.get('q') || '';
   markTree(); markKpi();
-  kpis.hidden = ['einstellungen', 'hilfe', 'spenden', 'entwickler'].includes(p[0]);
+  kpis.hidden = ['einstellungen', 'hilfe', 'spenden', 'entwickler', 'update'].includes(p[0]);
   try {
     let page;
     if (p[0] === 'o') page = await folderPage(+p[1]);
     else if (p[0] === 'liste') page = await listPage(params);
     else if (p[0] === 'einstellungen') page = await settingsPage(p[1] || 'darstellung');
+    else if (p[0] === 'update') page = await updatePage();
     else if (p[0] === 'hilfe') page = helpPage();
     else if (p[0] === 'spenden') page = donatePage();
     else if (p[0] === 'entwickler') page = devPage();
@@ -538,6 +540,44 @@ async function systemTab() {
   return h('div', null, form([field(t('scan_minutes'), f.scan_minutes), field(t('max_model'), f.max_model_mb), field(t('desc_name'), f.desc_name), field(t('public_url'), f.public_url, t('public_url_hint')), field(t('excludes'), ex)], t('save'), async () => {
     await api('/settings', { method: 'PUT', body: { scan_minutes: +f.scan_minutes.value, max_model_mb: +f.max_model_mb.value, public_url: f.public_url.value.trim(), desc_name: f.desc_name.value.trim(), excludes: ex.value } }); toast(t('saved'));
   }), scan.warnings?.length ? [h('h3', null, t('warnings')), h('ul', null, scan.warnings.map(w => h('li', null, w)))] : '');
+}
+const HELPER = `  update:
+    image: ghcr.io/ossilampe/stl-copilot:latest
+    container_name: stl-copilot-update
+    restart: unless-stopped
+    command: python -m app.update
+    user: "0:0"
+    network_mode: none
+    volumes:
+      - daten:/data
+      - /var/run/docker.sock:/var/run/docker.sock`;
+async function updatePage(force) {
+  const u = await api('/update' + (force ? '?force=true' : '')), box = h('div', { class: 'prose page' });
+  const again = guard(async e => { e.currentTarget.disabled = true; box.replaceWith(await updatePage(true)); });
+  const status = h('p', { class: 'up-state', role: 'status' });
+  const go = h('button', { type: 'button', class: 'btn primary', onclick: guard(async () => {
+    go.disabled = true; status.textContent = t('up_running');
+    try { await api('/update', { method: 'POST' }); } catch (x) { go.disabled = false; status.textContent = ''; throw x; }
+    follow(Date.now());
+  }) }, icon('download'), t('up_go', u.latest));
+  // Während des Updates ist der Server kurz weg, danach meldet er die neue Version
+  const follow = async t0 => {
+    while (box.isConnected) {
+      await new Promise(r => setTimeout(r, 2500));
+      let now = null; try { now = await (await fetch('/api/v1/status', { cache: 'no-store' })).json(); } catch { continue; }
+      if (now.version && now.version !== u.version) { status.textContent = t('up_done', now.version); setTimeout(() => location.reload(), 1500); return; }
+      let s = null; try { s = await api('/update'); } catch { continue; }
+      if (s.state === 'fehler' || (s.state !== 'laeuft' && Date.now() - t0 > 20000)) {
+        go.disabled = false; status.replaceChildren(t(s.state === 'fehler' ? 'up_failed' : 'up_same')); if (s.text) box.append(h('details', null, h('summary', null, t('up_log')), h('pre', { class: 'compose' }, s.text))); return;
+      }
+    }
+  };
+  box.append(h('h1', null, t('update')), h('dl', { class: 'versions' }, h('div', null, h('dt', null, t('up_installed')), h('dd', null, u.version)), h('div', null, h('dt', null, t('up_latest')), h('dd', null, u.latest || '–'))),
+    h('p', null, !u.check ? t('up_off') : u.error ? t('up_nocheck') : u.newer ? t('up_newer') : t('up_current'), u.checked ? h('span', { class: 'muted small' }, ' ' + t('up_checked', dateTime(u.checked))) : ''),
+    h('div', { class: 'up-tools' }, u.newer && u.helper ? go : '', u.check ? h('button', { type: 'button', class: 'btn', onclick: again }, icon('refresh'), t('up_again')) : '', h('a', { class: 'btn ghost', href: PROJECT, target: '_blank', rel: 'noopener noreferrer' }, t('up_page'))), status,
+    ...(u.helper ? [h('p', { class: 'muted' }, t('up_ready'))] : [h('h2', null, t('up_setup')), h('p', null, t('up_setup_text')), h('pre', { class: 'compose' }, h('code', null, HELPER)), h('p', { class: 'muted small' }, t('up_setup_note')), h('p', null, t('up_manual'))]));
+  if (u.state === 'laeuft') { go.disabled = true; status.textContent = t('up_running'); setTimeout(() => follow(Date.now()), 0); }
+  return box;
 }
 const helpPage = () => h('div', { class: 'prose page' }, h('h1', null, t('help')), HELP[getLang()].map(([title, ps]) => [h('h2', null, title), ps.map(p => h('p', null, p))]));
 const donatePage = () => h('div', { class: 'prose page' }, h('h1', null, t('thanks_h')), h('p', null, t('thanks')), h('p', null, h('a', { class: 'btn primary', href: DONATE, target: '_blank', rel: 'noopener noreferrer' }, icon('heart'), t('thanks_go'))), h('p', { class: 'muted' }, t('thanks_note')));

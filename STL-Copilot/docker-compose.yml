@@ -21,6 +21,19 @@ services:
       # ":ro" am Ende heißt schreibgeschützt, dann lassen sich keine Beschreibungen bearbeiten.
       - /volume1:/nas
 
+  # Nur für den Update-Knopf im Menü. Dieser Helfer darf Docker steuern, hat aber keinen Netzwerkzugang.
+  # Ohne diesen Block aktualisierst du mit "docker compose pull" und "docker compose up -d".
+  update:
+    image: ghcr.io/ossilampe/stl-copilot:latest
+    container_name: stl-copilot-update
+    restart: unless-stopped
+    command: python -m app.update
+    user: "0:0"
+    network_mode: none
+    volumes:
+      - daten:/data
+      - /var/run/docker.sock:/var/run/docker.sock
+
 volumes:
   daten:
     name: stl-copilot-daten

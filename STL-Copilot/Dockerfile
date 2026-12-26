@@ -11,7 +11,9 @@ RUN python -m compileall -q app && mkdir -p /data /bibliotheken && chmod 1777 /d
 ENV DATA_DIR=/data LIBRARY_ROOT=/bibliotheken PYTHONUNBUFFERED=1 OPENBLAS_NUM_THREADS=2
 USER 1000:1000
 EXPOSE 8080
+# Nur Container mit diesem Bereich fasst der Update-Helfer an
+LABEL com.centurylinklabs.watchtower.scope=stl-copilot
 VOLUME /data
-HEALTHCHECK --interval=60s --timeout=5s --start-period=20s CMD ["python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8080/api/v1/status', timeout=4)"]
+HEALTHCHECK --interval=60s --timeout=5s --start-period=20s CMD ["python", "-m", "app.health"]
 ENTRYPOINT ["tini", "--"]
 CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port 8080 --proxy-headers --forwarded-allow-ips \"${TRUSTED_PROXY:-127.0.0.1}\""]

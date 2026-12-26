@@ -4,7 +4,7 @@
 
 **Deine 3D-Druck-Sammlung im Browser.** STL-Copilot zeigt die Ordner auf deinem NAS oder Server als Projekte: mit drehbaren 3D-Vorschauen, Beschreibungen, Suche, Download und direktem Öffnen im Slicer.
 
-Version 1.5.3 · Entwickelt von [ossilampe](https://github.com/ossilampe) · Läuft in einem einzigen Docker-Container
+Version 1.5.4 · Entwickelt von [ossilampe](https://github.com/ossilampe) · Läuft in einem einzigen Docker-Container
 
 ![Projekte mit 3D-Vorschau](bilder/projekte-dunkel.png)
 
@@ -177,6 +177,18 @@ services:
       - daten:/data                # Datenbank und Vorschauen
       - /volume1:/nas              # Laufwerk des NAS, die Ordner wählst du im Browser
 
+  # Nur für den Update-Knopf im Menü, sonst diesen Block weglassen
+  update:
+    image: ghcr.io/ossilampe/stl-copilot:latest
+    container_name: stl-copilot-update
+    restart: unless-stopped
+    command: python -m app.update
+    user: "0:0"
+    network_mode: none
+    volumes:
+      - daten:/data
+      - /var/run/docker.sock:/var/run/docker.sock
+
 volumes:
   daten:
     name: stl-copilot-daten
@@ -259,14 +271,38 @@ Vor jeden Befehl gehört `docker exec -it stl-copilot`. Namen mit Leerzeichen se
 
 ## Aktualisieren und sichern
 
-**Aktualisieren:** Deine Einstellungen und Benutzer bleiben erhalten.
+**Aktualisieren per Knopfdruck:** Unter **Menü → Update** siehst du als Verwalter die installierte und die neueste Version und kannst sie direkt installieren. Einstellungen und Benutzer bleiben erhalten.
+
+![Update-Seite](bilder/update.png)
+
+Dafür braucht es einen kleinen Helfer, weil sich ein Container nicht selbst austauschen kann. Er kommt aus demselben Image und steht in der Compose-Datei unter `services`:
+
+```yaml
+  update:
+    image: ghcr.io/ossilampe/stl-copilot:latest
+    container_name: stl-copilot-update
+    restart: unless-stopped
+    command: python -m app.update
+    user: "0:0"
+    network_mode: none
+    volumes:
+      - daten:/data                # dieselbe Zeile wie bei stl-copilot
+      - /var/run/docker.sock:/var/run/docker.sock
+```
+
+> [!NOTE]
+> Der Helfer darf Docker steuern, das ist ein weitreichendes Recht. Er hat deshalb keinen Netzwerkzugang und kennt nur die Befehle „Status“ und „Update starten“. Den Austausch übernimmt [Watchtower](https://github.com/nicholas-fedor/watchtower), das nur dafür kurz gestartet wird und nur die Container von STL-Copilot anfasst. Möchtest du das nicht, lass den Block weg.
+
+Einmal am Tag fragt STL-Copilot bei GitHub nach der neuesten Version. Mit `UPDATE_CHECK: "0"` unter `environment` schaltest du das ab.
+
+**Aktualisieren von Hand:**
 
 ```bash
 docker compose pull
 docker compose up -d
 ```
 
-Möchtest du bei einer festen Version bleiben, schreibe statt `latest` zum Beispiel `1.5.3`.
+Möchtest du bei einer festen Version bleiben, schreibe statt `latest` zum Beispiel `1.5.4`.
 
 **Sichern:** Container stoppen, die Daten in eine Datei packen, wieder starten.
 
@@ -288,6 +324,7 @@ Diese Angaben sind freiwillig und kommen in der `docker-compose.yml` unter `envi
 | `ADMIN_USER`, `ADMIN_PASSWORD` | legt den ersten Verwalter beim Start an statt über die Webseite |
 | `TRUSTED_PROXY` | Adresse des Reverse-Proxys |
 | `PREVIEW_JOBS` | gleichzeitige Umwandlungen, Standard 2 |
+| `UPDATE_CHECK` | `0` schaltet die tägliche Abfrage nach neuen Versionen ab |
 
 ## Android-App und API
 

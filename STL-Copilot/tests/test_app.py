@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from app import auth, db, main, mesh, previews, printinfo, scanner, verwaltung  # noqa: E402
+from app import auth, db, main, mesh, previews, printinfo, scanner, update, verwaltung  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 H = {"x-stl-copilot": "1"}
@@ -50,6 +50,8 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DATA", tmp_path / "data")
     monkeypatch.setattr(main, "LIB_ROOT", root)
     monkeypatch.setattr(main, "NAS_ROOT", tmp_path / "nas")
+    monkeypatch.setattr(update, "fetch_tags", lambda: ["latest", "1.0.0", "99.2.0", "99.10.0", "kaputt"])
+    update._cache.update(latest=None, checked=0, error=False)
     monkeypatch.setattr(scanner, "loop", lambda stop: None)
     auth._fails.clear()
     with TestClient(main.app) as c:
@@ -343,6 +345,50 @@ def test_nothing_mounted(env, monkeypatch):
     c, root, _ = env
     monkeypatch.setattr(main, "LIB_ROOT", root / "Leer")
     assert c.get("/api/v1/fs").json() == {"path": "", "parent": None, "choose": False, "dirs": []}
+
+
+def test_update(env, monkeypatch):
+    c, _, _ = env
+    u = c.get("/api/v1/update").json()
+    assert (u["latest"], u["newer"], u["helper"], u["version"]) == ("99.10.0", True, False, main.VERSION)
+    assert c.post("/api/v1/update", headers=H).status_code == 409
+    asked = []
+    monkeypatch.setattr(update, "ask", lambda w: asked.append(w) or {"state": "laeuft", "text": ""})
+    assert c.post("/api/v1/update", headers=H).status_code == 200 and asked == ["start"]
+    assert c.get("/api/v1/update").json()["state"] == "laeuft"
+
+    def offline():
+        raise OSError("kein Netz")
+    monkeypatch.setattr(update, "fetch_tags", offline)
+    update._cache["checked"] = 0
+    assert c.get("/api/v1/update").json()["error"]
+    # nur Verwalter
+    c.post("/api/v1/users", json={"name": "Anna", "password": PW, "role": "bearbeiter"}, headers=H)
+    c.post("/api/v1/logout", headers=H)
+    c.post("/api/v1/login", json={"name": "Anna", "password": PW})
+    assert c.get("/api/v1/update").status_code == 403 and c.post("/api/v1/update", headers=H).status_code == 403
+
+
+def test_update_result():
+    frame = lambda b: b"\x01\0\0\0" + len(b).to_bytes(4, "big") + b
+    assert update.plain(frame(b"a\n") + frame(b"\x1b[32mb\n")) == "a\nb"
+    assert update.result(0, "Session done Failed=0 Scanned=2 Updated=2") == "fertig"
+    assert update.result(0, "failed=1") == update.result(1, "") == update.result(0, 'level=error msg="x"') == "fehler"
+
+
+@pytest.mark.skipif(not hasattr(update.socket, "AF_UNIX"), reason="nur unter Linux")
+def test_update_socket(tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "DATA", tmp_path)
+    gate = threading.Event()
+    monkeypatch.setattr(update, "install", lambda: (gate.wait(5), ("fertig", "gut"))[1])
+    assert update.ask("status") is None
+    threading.Thread(target=update.serve, args=(tmp_path / "update.sock", update.Helper()), daemon=True).start()
+    time.sleep(.3)
+    assert update.ask("quatsch")["state"] == "bereit"
+    assert update.ask("start")["state"] == "laeuft" and update.ask("start")["state"] == "laeuft"
+    gate.set()
+    time.sleep(.3)
+    assert update.ask("status") == {"state": "fertig", "text": "gut"}
 
 
 def test_login_limit(env):

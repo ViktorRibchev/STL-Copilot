@@ -23,7 +23,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from markdown_it import MarkdownIt
 from pydantic import BaseModel, Field
 
-from . import NAME, VERSION, auth, db, previews, printinfo, scanner
+from . import NAME, VERSION, auth, db, previews, printinfo, scanner, update
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 LIB_ROOT = Path(os.environ.get("LIBRARY_ROOT", "/bibliotheken"))
@@ -266,6 +266,19 @@ def delete_user(uid: int, user=Admin):
     with db.transaction() as c:
         need_other_admin(c, uid)
         c.execute("DELETE FROM users WHERE id=?", (uid,))
+    return {"ok": True}
+
+
+@api.get("/update", tags=["Verwaltung"])
+def update_info(force: bool = False, user=Admin):
+    return update.info(force)
+
+
+@api.post("/update", tags=["Verwaltung"])
+def update_start(user=Admin):
+    """Stößt den Update-Helfer an. Der Container startet dabei neu."""
+    if update.ask("start") is None:
+        raise HTTPException(409, "kein_helfer")
     return {"ok": True}
 
 
