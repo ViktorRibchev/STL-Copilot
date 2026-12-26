@@ -25,7 +25,7 @@ RUN = "stl-copilot-update-lauf"
 DOCKER = "/var/run/docker.sock"
 CHECK = os.environ.get("UPDATE_CHECK", "1") != "0"
 DAY = 86400
-REPO = "ossilampe/Docker"
+REPO = "ossilampe/Windows"  # dort liegen die Setup-Dateien
 _cache = {"setup": None, "latest": None, "checked": 0, "error": False}
 _lock = threading.Lock()
 

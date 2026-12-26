@@ -3,7 +3,7 @@ import { errText, getLang, helpTexts, setDesktop, setLang, slicerHelp, t } from 
 
 const DONATE = 'https://www.paypal.com/qrcodes/p2pqrc/UPCRG7TTXPNKC';
 const MAIL = 'ossilampe.copilot@gmail.com', MAIL_SUBJECT = 'email von STL-Copilot';
-const GITHUB = 'https://github.com/ossilampe', PROJECT = 'https://github.com/ossilampe/Docker/tree/main/STL-Copilot';
+const GITHUB = 'https://github.com/ossilampe', PROJECT = 'https://github.com/ossilampe/Docker/tree/main/STL-Copilot', PROJECT_WINDOWS = 'https://github.com/ossilampe/Windows/tree/main/STL-Copilot';
 const DEFAULTS = { theme: 'system', accent: '#f28c1e', modelColor: '#f28c1e', lang: 'auto', view: 'kacheln', cardSize: 250, previews: '3d', spin: 'zeigen', perPage: 48, slicer: 'bambu', sort: 'name' };
 const SLICERS = { bambu: 'Bambu Studio', orca: 'OrcaSlicer' };
 const app = document.getElementById('app');
@@ -699,7 +699,7 @@ async function updatePage(force) {
   };
   box.append(h('h1', null, t('update')), h('dl', { class: 'versions' }, h('div', null, h('dt', null, t('up_installed')), h('dd', null, u.version)), h('div', null, h('dt', null, t('up_latest')), h('dd', null, u.latest || '–'))),
     h('div', { class: 'notice' + (!u.check || u.error ? '' : u.newer ? ' new' : ' ok'), role: 'status' }, h('strong', null, found), u.checked ? h('span', { class: 'muted small' }, t('up_checked', dateTime(u.checked))) : ''),
-    h('div', { class: 'up-tools' }, u.newer && u.desktop ? h('a', { class: 'btn primary', href: u.setup, target: '_blank', rel: 'noopener noreferrer' }, icon('download'), t('up_go', u.latest)) : u.newer && u.helper ? go : '', u.check ? h('button', { type: 'button', class: 'btn', onclick: again }, icon('refresh'), t('up_again')) : '', h('a', { class: 'btn ghost', href: PROJECT, target: '_blank', rel: 'noopener noreferrer' }, t('up_page'))), status,
+    h('div', { class: 'up-tools' }, u.newer && u.desktop ? h('a', { class: 'btn primary', href: u.setup, target: '_blank', rel: 'noopener noreferrer' }, icon('download'), t('up_go', u.latest)) : u.newer && u.helper ? go : '', u.check ? h('button', { type: 'button', class: 'btn', onclick: again }, icon('refresh'), t('up_again')) : '', h('a', { class: 'btn ghost', href: desktop ? PROJECT_WINDOWS : PROJECT, target: '_blank', rel: 'noopener noreferrer' }, t('up_page'))), status,
     ...(u.helper || u.desktop ? [h('p', { class: 'muted' }, t('up_ready'))] : [h('h2', null, t('up_setup')), h('p', null, t('up_setup_text')), h('pre', { class: 'compose' }, h('code', null, HELPER)), h('p', { class: 'muted small' }, t('up_setup_note')), h('p', null, t('up_manual'))]));
   if (u.state === 'laeuft') { go.disabled = true; status.textContent = t('up_running'); setTimeout(() => follow(Date.now()), 0); }
   return box;

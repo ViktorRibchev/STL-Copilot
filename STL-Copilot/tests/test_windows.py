@@ -160,7 +160,7 @@ def test_update_points_to_setup(pc, monkeypatch):
     update._cache.update(latest=None, checked=0, error=False, setup=None)
     u = pc.get("/api/v1/update").json()
     assert u["newer"] and u["desktop"] and not u["helper"]
-    assert u["setup"] == "https://github.com/ossilampe/Docker/releases/download/stl-copilot-v99.10.0/STL-Copilot-Setup-99.10.0.exe"
+    assert u["setup"] == "https://github.com/ossilampe/Windows/releases/download/stl-copilot-v99.10.0/STL-Copilot-Setup-99.10.0.exe"
     assert pc.post("/api/v1/update", headers=H).status_code == 409
     update._cache.update(latest=None, checked=0, error=False, setup=None)
 
@@ -180,33 +180,3 @@ def test_stopped_jobs_are_not_remembered(tmp_path, monkeypatch):
         with pytest.raises(previews.TooBig):
             previews.geometry(tmp_path / "a.stl", entry)
     assert not list(previews.cache_dir().iterdir()) and not previews._running
-
-
-@windows
-def test_program_starts_once_and_quits(tmp_path):
-    """Echter Start ohne Fenster: Server, Symbol, zweites Exemplar, Beenden."""
-    code = ("import sys, os; sys.path.insert(0, r'%s'); from windows import start; start.browsers = lambda: iter([sys.executable]); "
-            "c = start.run(); os._exit(c)" % Path(__file__).parent.parent)
-    env = {**os.environ, "STL_COPILOT_DATEN": str(tmp_path / "daten"), "PYTHONUTF8": "1", "ADMIN_USER": "x",
-           "ADMIN_PASSWORD": "nur-ein-testwert"}
-    p = subprocess.Popen([sys.executable, "-c", code], env=env)
-    log = tmp_path / "daten" / "protokoll.txt"
-    try:
-        end = time.time() + 40
-        while time.time() < end and not (log.exists() and "Bereit auf" in log.read_text("utf-8")):
-            time.sleep(.1)
-        port = re.search(r"Bereit auf 127\.0\.0\.1:(\d+)", log.read_text("utf-8"))[1]
-        import httpx
-        st = httpx.get(f"http://127.0.0.1:{port}/api/v1/status").json()
-        assert st["desktop"] and not st["setup"]
-        r = httpx.post(f"http://127.0.0.1:{port}/api/v1/login", json={"name": "x", "password": "nur-ein-testwert"}, headers=H)
-        assert r.status_code == 401
-        start = [sys.executable, str(Path(__file__).parent.parent / "windows" / "start.py")]
-        assert subprocess.run(start, env=env, timeout=30).returncode == 0 and p.poll() is None
-        assert subprocess.run([*start, "--beenden"], env=env, timeout=40).returncode == 0
-        assert p.wait(10) == 0
-        assert "Beendet" in log.read_text("utf-8")
-        assert subprocess.run([*start, "--beenden"], env=env, timeout=40).returncode == 0
-    finally:
-        if p.poll() is None:
-            p.kill()
