@@ -401,6 +401,43 @@ def test_reclassify(env):
     assert {e["kind"] for e in find(c, q="teil.sc") + find(c, q="teil.f3d")} == {"cad"}
 
 
+def test_cad_image(env):
+    from backports.zstd import zipfile as zz
+    from PIL import Image, ImageDraw
+    c, _, halter = env
+    img = Image.new("RGB", (100, 100), "white")
+    ImageDraw.Draw(img).rectangle((30, 30, 70, 70), fill=(20, 90, 200))
+    raw = io.BytesIO()
+    img.save(raw, "PNG")
+    d = halter.parent / "Nur CAD"
+    d.mkdir()
+
+    def pack(name, inner, data, method=zipfile.ZIP_DEFLATED):
+        with zz.ZipFile(d / name, "w", method) as z:
+            for n in inner:
+                z.writestr(n, data)
+    pack("neu.f3d", ["Asset[Active]/Previews/small.png"], raw.getvalue(), zz.ZIP_ZSTANDARD)
+    pack("a.sc", ["cache/thumbnail.png"], raw.getvalue())
+    pack("ohne.f3d", ["x.txt"], b"x")
+    (d / "leer.f3d").write_bytes(b"")
+    (d / "defekt.f3d").write_bytes(b"kein zip")
+    with zipfile.ZipFile(d / "gruppe.f3z", "w") as z:
+        z.writestr("teil.f3d", b"kein zip")
+        z.writestr("haupt.f3d", (d / "neu.f3d").read_bytes())
+        z.writestr("Manifest.json", '{"root":"haupt.f3d"}')
+    scanner.scan_all()
+    rows = {e["name"]: e for e in find(c, q="nur cad")}
+    for n in ("neu.f3d", "a.sc", "gruppe.f3z"):
+        r = c.get(rows[n]["cover"]["image"])
+        assert r.status_code == 200, n
+        t = Image.open(io.BytesIO(r.content)).convert("RGBA")
+        assert t.getpixel((2, 2))[3] == 0 and t.getpixel((50, 50))[3] == 255 and t.getpixel((50, 50))[2] > 150
+    assert rows["leer.f3d"]["cover"] is None
+    for n in ("ohne.f3d", "defekt.f3d"):
+        assert c.get(rows[n]["cover"]["image"]).status_code == 415
+    assert rows["Nur CAD"]["cover"]["kind"] == "cad"
+
+
 def test_login_limit(env):
     c, *_ = env
     c.cookies.clear()

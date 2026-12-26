@@ -105,7 +105,7 @@ async function start() {
   if (me.must_change) return newPassword();
   shell(); route();
   if (me.role === 'admin' && !prefs.welcomeOff) welcome();
-  if (me.role === 'admin') api('/update').then(u => { if (u.newer) { document.querySelector('.menu > .btn')?.classList.add('news'); document.querySelector('.m-update')?.append(h('span', { class: 'badge' }, u.latest)); } }).catch(() => {});
+  if (me.role === 'admin') api('/update').then(markUpdate).catch(() => {});
 }
 // Beispiele: Laufwerk für die Compose-Datei und ein typischer Druckordner darauf
 const NAS = [['UGREEN', '/volume1', '/volume1/Name/3D'], ['Synology', '/volume1', '/volume1/3D-Druck'], ['QNAP', '/share/CACHEDEV1_DATA', '/share/CACHEDEV1_DATA/3D-Druck'],
@@ -223,6 +223,7 @@ function thumbArea(e, cls = 'stage') {
   } else {
     box.classList.add(c.kind === 'image' ? 'photo' : 'solid');
     box.append(h('img', { src: c.image, alt: '', loading: 'lazy', draggable: false, onerror: () => blank() }));
+    if (programOf(e)) box.append(h('span', { class: 'program-badge' }, fileIcon(e)));
   }
   return box;
 }
@@ -441,6 +442,7 @@ function showFile() {
     pane.replaceChildren(h('div', { class: 'scroll' }, d.cut && h('p', { class: 'muted' }, t('cut')), doc));
   }).catch(x => none(x.message));
   else if (e.kind === 'archive') api(`/files/${e.id}/archive`).then(d => { if (alive()) pane.replaceChildren(h('div', { class: 'scroll' }, h('div', { class: 'paper' }, h('p', null, t('nfiles', d.total)), h('ul', { class: 'zip' }, d.items.map(i => h('li', null, h('span', null, i.name), h('small', null, bytes(i.size))))), d.total > d.items.length && h('p', null, t('more_files', d.total - d.items.length))))); }).catch(x => none(x.message));
+  else if (e.kind === 'cad' && e.cover) pane.append(h('div', { class: 'cad-view' }, h('img', { src: e.cover.image, alt: e.name, onerror: () => none() }), h('p', { class: 'muted' }, fileIcon(e), t('cad_image', programOf(e)?.[0] || 'CAD'))));
   else none();
 }
 async function showModel(e, pane, tools, fact, alive, none) {
@@ -563,9 +565,15 @@ const HELPER = `  update:
     volumes:
       - daten:/data
       - /var/run/docker.sock:/var/run/docker.sock`;
+function markUpdate(u) {
+  document.querySelector('.menu > .btn')?.classList.toggle('news', u.newer); document.querySelector('.m-update .badge')?.remove();
+  if (u.newer) document.querySelector('.m-update')?.append(h('span', { class: 'badge' }, u.latest));
+}
 async function updatePage(force) {
   const u = await api('/update' + (force ? '?force=true' : '')), box = h('div', { class: 'prose page' });
-  const again = guard(async e => { e.currentTarget.disabled = true; box.replaceWith(await updatePage(true)); });
+  const again = guard(async e => { const b = e.currentTarget; b.disabled = true; try { box.replaceWith(await updatePage(true)); } finally { b.disabled = false; } });
+  const found = !u.check ? t('up_off') : u.error ? t('up_nocheck') : u.newer ? t('up_newer', u.latest) : t('up_current');
+  if (force) { toast(found); markUpdate(u); }
   const status = h('p', { class: 'up-state', role: 'status' });
   const go = h('button', { type: 'button', class: 'btn primary', onclick: guard(async () => {
     go.disabled = true; status.textContent = t('up_running');
@@ -585,7 +593,7 @@ async function updatePage(force) {
     }
   };
   box.append(h('h1', null, t('update')), h('dl', { class: 'versions' }, h('div', null, h('dt', null, t('up_installed')), h('dd', null, u.version)), h('div', null, h('dt', null, t('up_latest')), h('dd', null, u.latest || '–'))),
-    h('p', null, !u.check ? t('up_off') : u.error ? t('up_nocheck') : u.newer ? t('up_newer') : t('up_current'), u.checked ? h('span', { class: 'muted small' }, ' ' + t('up_checked', dateTime(u.checked))) : ''),
+    h('div', { class: 'notice' + (!u.check || u.error ? '' : u.newer ? ' new' : ' ok'), role: 'status' }, h('strong', null, found), u.checked ? h('span', { class: 'muted small' }, t('up_checked', dateTime(u.checked))) : ''),
     h('div', { class: 'up-tools' }, u.newer && u.helper ? go : '', u.check ? h('button', { type: 'button', class: 'btn', onclick: again }, icon('refresh'), t('up_again')) : '', h('a', { class: 'btn ghost', href: PROJECT, target: '_blank', rel: 'noopener noreferrer' }, t('up_page'))), status,
     ...(u.helper ? [h('p', { class: 'muted' }, t('up_ready'))] : [h('h2', null, t('up_setup')), h('p', null, t('up_setup_text')), h('pre', { class: 'compose' }, h('code', null, HELPER)), h('p', { class: 'muted small' }, t('up_setup_note')), h('p', null, t('up_manual'))]));
   if (u.state === 'laeuft') { go.disabled = true; status.textContent = t('up_running'); setTimeout(() => follow(Date.now()), 0); }

@@ -23,6 +23,8 @@ KINDS = {
     "cad": ".f3d .f3z .fcstd .blend .skp .dxf .dwg .iges .igs .sldprt .sldasm .ipt .shapr .amf .ply "
            ".sc .scprt .scasm .scdwg .scdwgt .solidcraft .slddrw .iam .3dm",
 }
+# CAD-Dateien, in denen meist ein fertiges Vorschaubild steckt
+CAD_IMAGE = set(".f3d .f3z .fcstd .sc .scprt .scasm .scdwg .solidcraft".split())
 BY_EXT = {e: k for k, exts in KINDS.items() for e in exts.split()}
 DESC_ORDER = ["beschreibung.md", "readme.md", "description.md", "index.md"]
 COVER_NAMES = ("cover", "titel", "title", "vorschau", "preview", "folder", "ordner")
@@ -150,7 +152,9 @@ def _walk(lib, start, recursive):
 def _cover_rank(r):
     if r["kind"] == "image":
         return 0 if fold(r["name"]).startswith(COVER_NAMES) else 2
-    return {"mesh": 1, "gcode": 3, "pdf": 4, "video": 5}.get(r["kind"], 99)
+    if r["kind"] == "cad" and r["ext"] in CAD_IMAGE and r["size"]:
+        return 4
+    return {"mesh": 1, "gcode": 3, "pdf": 5, "video": 6}.get(r["kind"], 99)
 
 
 def _aggregate(lib):

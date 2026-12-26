@@ -4,7 +4,7 @@
 
 **Deine 3D-Druck-Sammlung im Browser.** STL-Copilot zeigt die Ordner auf deinem NAS oder Server als Projekte: mit drehbaren 3D-Vorschauen, Beschreibungen, Suche, Download und direktem Öffnen im Slicer.
 
-Version 1.5.6 · Entwickelt von [ossilampe](https://github.com/ossilampe) · Läuft in einem einzigen Docker-Container
+Version 1.5.7 · Entwickelt von [ossilampe](https://github.com/ossilampe) · Läuft in einem einzigen Docker-Container
 
 ![Projekte mit 3D-Vorschau](bilder/projekte-dunkel.png)
 
@@ -52,7 +52,7 @@ Alle Modelle in der Übersicht drehen sich, wenn du mit der Maus darüberfährst
 | Video und Ton | MP4, WebM, MP3, OGG, WAV |
 | Archive | ZIP (Inhaltsliste) |
 
-CAD-Dateien aus Fusion, SolidCraft, FreeCAD, Blender, SketchUp, SolidWorks, Inventor und weiteren Programmen bekommen ein eigenes farbiges Symbol und lassen sich herunterladen. Die Symbole sind selbst gezeichnet, alle Programmnamen gehören ihren jeweiligen Inhabern.
+CAD-Dateien aus Fusion, SolidCraft, FreeCAD, Blender, SketchUp, SolidWorks, Inventor und weiteren Programmen bekommen ein eigenes farbiges Symbol und lassen sich herunterladen. Bei Fusion, SolidCraft und FreeCAD zeigt die Kachel das Bauteil, wenn in der Datei ein Vorschaubild steckt. Die Symbole sind selbst gezeichnet, alle Programmnamen gehören ihren jeweiligen Inhabern.
 
 ## Rundgang mit Bildern
 
@@ -302,7 +302,7 @@ docker compose pull
 docker compose up -d
 ```
 
-Möchtest du bei einer festen Version bleiben, schreibe statt `latest` zum Beispiel `1.5.6`.
+Möchtest du bei einer festen Version bleiben, schreibe statt `latest` zum Beispiel `1.5.7`.
 
 **Sichern:** Container stoppen, die Daten in eine Datei packen, wieder starten.
 

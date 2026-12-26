@@ -416,7 +416,8 @@ def shape(r):
     t = re.sub(r"!\[[^\]]*\]\([^)]*\)|<[^>]*>|[#*_`>|]+", " ", r.pop("teaser") or "")
     r["teaser"] = " ".join(re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", t).split())[:180]
     cid, ck, cx, cm = (r.pop("cover_" + k) for k in ("id", "kind", "ext", "mtime"))
-    if not r["is_dir"] and r["kind"] in ("mesh", "gcode", "image", "pdf"):
+    if not r["is_dir"] and (r["kind"] in ("mesh", "gcode", "image", "pdf")
+                            or (r["ext"] in scanner.CAD_IMAGE and r["size"])):
         cid, ck, cx, cm = r["id"], r["kind"], r["ext"], r["mtime"]
     # SVG wird nicht verkleinert, sondern direkt angezeigt
     r["cover"] = {"id": cid, "kind": ck, "v": cm, "image": f"/api/v1/files/{cid}/"

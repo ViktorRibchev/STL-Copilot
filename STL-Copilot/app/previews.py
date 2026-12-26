@@ -1,5 +1,6 @@
 import base64
 import io
+import json
 import logging
 import os
 import re
@@ -10,10 +11,13 @@ import threading
 import zipfile
 from pathlib import Path
 
-from PIL import Image, ImageOps
+import numpy as np
+from backports.zstd import zipfile as zstdzip
+from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
 from . import db, printinfo
 from .mesh import LOADERS
+from .scanner import CAD_IMAGE
 
 log = logging.getLogger("stl-copilot.vorschau")
 Image.MAX_IMAGE_PIXELS = 200_000_000
@@ -134,6 +138,50 @@ def _zip_image(path):
     return b""
 
 
+def _cad_image(src, ext):
+    """Vorschaubild, das Fusion, SolidCraft oder FreeCAD selbst in der Datei abgelegt haben."""
+    def read(name, limit):
+        if z.getinfo(name).file_size > limit:
+            raise NoPreview("Datei ist größer als die eingestellte Grenze")
+        return z.read(name)
+
+    # Neuere Fusion-Dateien sind mit Zstandard gepackt
+    with zstdzip.ZipFile(src) as z:
+        names = z.namelist()
+        if ext == ".f3z":
+            # Baugruppe: das Hauptteil steht im Verzeichnis der Datei
+            root = json.loads(read("Manifest.json", 1_000_000)).get("root") if "Manifest.json" in names else None
+            parts = [n for n in names if n.lower().endswith(".f3d")]
+            root = root if root in names else next(iter(parts), None)
+            return _cad_image(io.BytesIO(read(root, 300_000_000)), ".f3d") if root else None
+        for want in ("previews/big.png", "previews/small.png", "cache/thumbnail.png", "thumbnails/thumbnail.png"):
+            name = next((n for n in names if ("/" + n.lower()).endswith("/" + want)), None)
+            if name:
+                return Image.open(io.BytesIO(read(name, 30_000_000)))
+    return None
+
+
+def _cut_out(img):
+    """Weißen Hintergrund vom Rand her durchsichtig machen, mit weichem Übergang."""
+    img = img.convert("RGBA")
+    corners = [img.getpixel(p) for p in ((0, 0), (img.width - 1, 0), (0, img.height - 1), (img.width - 1, img.height - 1))]
+    if any(min(c) < 245 for c in corners):
+        return img
+    mark = (255, 0, 255)
+    canvas = Image.new("RGB", (img.width + 2, img.height + 2), "white")
+    canvas.paste(img.convert("RGB"), (1, 1))
+    ImageDraw.floodfill(canvas, (0, 0), mark, thresh=24)
+    out = (np.asarray(canvas)[1:-1, 1:-1] == mark).all(2)
+    near = np.asarray(Image.fromarray((out * 255).astype("uint8")).filter(ImageFilter.MaxFilter(3))) > 0
+    px = np.array(img, dtype=float)
+    a = np.clip((255 - px[..., :3].min(2)) / 140, 0.05, 1)
+    edge = near & ~out
+    px[edge, :3] = np.clip((px[edge, :3] - 255 * (1 - a[edge, None])) / a[edge, None], 0, 255)
+    px[edge, 3] = 255 * a[edge]
+    px[out, 3] = 0
+    return Image.fromarray(px.astype("uint8"), "RGBA")
+
+
 def thumbnail(path, entry):
     kind, ext = entry["kind"], entry["ext"]
     if kind == "mesh":
@@ -155,6 +203,11 @@ def thumbnail(path, entry):
                     finally:
                         pdf.close()
                 _save(img, tmp)
+            elif kind == "cad":
+                img = _cad_image(path, ext) if ext in CAD_IMAGE else None
+                if not img:
+                    raise NoPreview("Kein Vorschaubild in der Datei")
+                _save(_cut_out(img), tmp)
             elif kind == "gcode" and ext != ".bgcode":
                 raw = _zip_image(path) if ext == ".gcode.3mf" else _gcode_image(path)
                 if not raw:
