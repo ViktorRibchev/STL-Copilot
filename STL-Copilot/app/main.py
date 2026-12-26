@@ -23,7 +23,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from markdown_it import MarkdownIt
 from pydantic import BaseModel, Field
 
-from . import NAME, VERSION, auth, db, previews, printinfo, scanner, update
+from . import NAME, VERSION, auth, db, origin, previews, printinfo, scanner, update
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 LIB_ROOT = Path(os.environ.get("LIBRARY_ROOT", "/bibliotheken"))
@@ -744,6 +744,13 @@ def print_info(eid: int, user=User):
     e = entry(eid, False)
     info = printinfo.get(disk(e), e)
     return {"print": info, "short": printinfo.short(info)}
+
+
+@api.get("/files/{eid}/origin", tags=["Dateien"])
+def file_origin(eid: int, user=User):
+    """Urheber, Lizenz und Quelle, soweit sie in der Datei oder in einer Lizenzdatei daneben stehen."""
+    e = entry(eid, False)
+    return origin.get(disk(e), e, lambda r: scanner.read_text(disk(r), 100_000))
 
 
 @api.get("/files/{eid}/plates/{n}", tags=["Dateien"])

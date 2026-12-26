@@ -438,6 +438,46 @@ def test_cad_image(env):
     assert rows["Nur CAD"]["cover"]["kind"] == "cad"
 
 
+def test_origin(env):
+    c, _, halter = env
+    d = halter.parent / "Herkunft" / "files"
+    d.mkdir(parents=True)
+
+    def model(name, meta):
+        with zipfile.ZipFile(d / name, "w") as z:
+            z.writestr("3D/3dmodel.model", "<model>" + "".join(f'<metadata name="{k}">{v}</metadata>' for k, v in meta.items()) + "<resources/></model>")
+    model("mw.3mf", {"Designer": "M&amp;amp;M", "DesignerUserId": "42", "License": "BY-NC-ND", "Copyright": "[]"})
+    model("eigen.3mf", {"DesignerUserId": "42"})
+    (d / "mw.stl").write_bytes(b"MW 1.0 4711 US".ljust(80, b"\0") + bytes(4))
+    (d / "teil.step").write_text("ISO-10303-21;HEADER;FILE_NAME('a(1).step','2024-05-01T10:00:00',('Eva O''Neil'),('Firma (X)'),'pre','CAD 1','');ENDSEC;")
+    (d / "teil.scad").write_text("// Author: Kim\n// License: CC BY-SA 3.0\ncube(1);")
+    with zipfile.ZipFile(d / "teil.fcstd", "w") as z:
+        z.writestr("Document.xml", '<Document><Properties><Property name="CreatedBy"><String value="Lou"/></Property></Properties></Document>')
+    (d / "defekt.3mf").write_bytes(b"x")
+    scanner.scan_all()
+    ids = {e["name"]: e["id"] for q in ("mw", "eigen", "teil", "defekt") for e in find(c, q=q)}
+
+    def get(n):
+        r = c.get(f"/api/v1/files/{ids[n]}/origin")
+        assert r.status_code == 200
+        return r.json()
+    a = get("mw.3mf")
+    assert a["author"] == "M&M" and a["license"]["code"] == "CC BY-NC-ND" and "copyright" not in a and "account" not in a
+    assert get("eigen.3mf")["account"] == "42" and "author" not in get("eigen.3mf")
+    assert get("mw.stl")["source_url"].endswith("/models/4711")
+    s = get("teil.step")
+    assert (s["author"], s["company"], s["app"], s["created"]) == ("Eva O'Neil", "Firma (X)", "CAD 1", "2024-05-01")
+    assert get("teil.scad")["author"] == "Kim" and get("teil.scad")["license"]["url"].endswith("/by-sa/3.0/")
+    assert get("teil.fcstd")["author"] == "Lou"
+    assert get("defekt.3mf") == {}
+    (d.parent / "LICENSE.txt").write_text("This thing was created by Thingiverse user kim, and is licensed under Creative Commons - Attribution - Non-Commercial.")
+    (d.parent / "README.txt").write_text("x by kim on Thingiverse: https://www.thingiverse.com/thing:99")
+    scanner.scan_all()
+    t = get("defekt.3mf")
+    assert (t["author"], t["license"]["code"], t["source_url"]) == ("kim", "CC BY-NC", "https://www.thingiverse.com/thing:99")
+    assert get("mw.3mf")["author"] == "M&M"
+
+
 def test_login_limit(env):
     c, *_ = env
     c.cookies.clear()

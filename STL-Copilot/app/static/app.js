@@ -267,6 +267,22 @@ function printLine(e) {
   else return '';
   return box;
 }
+async function originPanel(e, box, alive) {
+  let o; try { o = await api(`/files/${e.id}/origin`); } catch { return; }
+  if (!alive()) return;
+  const link = (text, url) => url ? h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, text) : text;
+  const list = h('dl', { class: 'info' }), row = (k, ...v) => v[0] && list.append(h('dt', null, t(k)), h('dd', null, ...v));
+  const l = o.license, parts = l?.code?.toLowerCase().split(/[ -]/) || [];
+  row('or_author', o.author && link(o.author, o.author_url));
+  row('or_account', o.account && link(o.account, o.author_url), h('small', null, t('or_account_hint')));
+  row('or_company', o.company); row('or_editor', o.editor !== o.author && o.editor); row('copyright', o.copyright);
+  row('license', l && link(l.code || l.text, l.url), l?.code && h('ul', { class: 'terms' }, ['by', 'nc', 'nd', 'sa', 'cc0'].filter(x => parts.includes(x)).map(x => h('li', null, t('cc_' + x)))));
+  row('source', o.source && link(o.source, o.source_url)); row('profile', o.title); row('made_with', o.app); row('camera', o.camera); row('created', o.created);
+  const known = o.author || o.account || o.company || o.copyright || l || o.source;
+  // Bei Fotos und Texten ist es normal, dass nichts drinsteht
+  if (!known && !['mesh', 'gcode', 'cad'].includes(e.kind)) return;
+  box.replaceChildren(h('h3', null, t('origin')), ...[!known && h('p', { class: 'muted small' }, t('or_none')), list.children.length > 0 && list, o.file && h('p', { class: 'muted small' }, t('or_file', o.file))].filter(Boolean));
+}
 async function printPanel(e, box, alive) {
   let p; try { p = (await api(`/files/${e.id}/print`)).print; } catch { return; }
   if (!p || !alive()) return;
@@ -274,7 +290,7 @@ async function printPanel(e, box, alive) {
   const set = h('dl', { class: 'info two' }), fact = (k, v) => v && set.append(h('div', null, h('dt', null, t(k)), h('dd', null, v)));
   fact('layer_height', p.layer && nf(p.layer, 2) + ' mm'); fact('infill', p.infill && [p.infill.replace(/%?$/, ' %'), p.pattern].filter(Boolean).join(', '));
   fact('walls', p.walls && String(p.walls)); fact('supports', p.support == null ? '' : p.support ? t('yes') : t('no'));
-  fact('nozzle', p.nozzle && nf(p.nozzle, 2) + ' mm'); fact('bed', p.bed); fact('printer', p.printer); fact('process', p.process); fact('profile', p.title); fact('designer', p.designer); fact('made_with', p.app);
+  fact('nozzle', p.nozzle && nf(p.nozzle, 2) + ' mm'); fact('bed', p.bed); fact('printer', p.printer); fact('process', p.process); fact('profile', p.title); if (!e.ext.endsWith('.3mf')) fact('made_with', p.app);
   const fil = f => h('li', null, dot(f.color), h('div', null, h('b', null, f.name || f.type || t('filament') + ' ' + f.n), h('small', null, [f.name && f.type, f.temp && nf(f.temp) + ' °C', t('slot', f.n)].filter(Boolean).join(' · '))),
     (f.g || f.m) && h('div', { class: 'amount' }, f.g && h('b', null, grams(f.g)), f.m && h('small', null, nf(f.m, 1) + ' m')));
   const plate = x => h('li', null, x.image && h('img', { src: `/api/v1/files/${e.id}/plates/${x.n}?v=${e.mtime}`, alt: '', loading: 'lazy' }), h('div', null, h('b', null, x.name || t('plate', x.n)),
@@ -421,15 +437,16 @@ addEventListener('keydown', e => {
 function step(d) { const n = viewer.index + d; if (n >= 0 && n < viewer.files.length) { viewer.index = n; showFile(); } }
 function showFile() {
   const v = viewer, e = v.files[v.index]; v.stage?.dispose(); v.stage = null;
-  const pane = h('div', { class: 'pane' }), tools = h('div', { class: 'pane-tools' }), info = h('dl', { class: 'info' }), print = h('section', { class: 'print-info' });
+  const pane = h('div', { class: 'pane' }), tools = h('div', { class: 'pane-tools' }), info = h('dl', { class: 'info' }), print = h('section', { class: 'print-info' }), origin = h('section', { class: 'origin' });
   const fact = (k, val) => info.append(h('dt', null, t(k)), h('dd', null, val));
   fact('type', typeName(e)); fact('size', bytes(e.size)); fact('changed', dateTime(e.mtime)); if (e.rel.includes('/')) fact('path', e.rel.slice(0, e.rel.lastIndexOf('/')));
   v.dlg.setAttribute('aria-label', e.name);
   v.dlg.replaceChildren(h('div', { class: 'pane-wrap' }, pane, tools, v.index > 0 && iconBtn('left', t('prev'), () => step(-1), 'nav-prev'), v.index < v.files.length - 1 && iconBtn('right', t('next'), () => step(1), 'nav-next')),
     h('aside', { class: 'about' }, h('div', { class: 'about-top' }, starBtn(e), iconBtn('close', t('close'), () => closeViewer())), h('h2', null, e.name),
-      h('div', { class: 'actions' }, slicersFor(e).map((s, i) => h('button', { type: 'button', class: 'btn' + (i ? '' : ' primary'), onclick: () => openSlicer(e, s) }, !i && icon('print'), t('open_in', SLICERS[s]))), downloadLink(e), onPhone && (e.kind === 'mesh' || e.kind === 'gcode') && h('p', { class: 'muted small' }, t('phone_hint')), h('a', { class: 'btn ghost', href: '#/o/' + e.parent, onclick: ev => { ev.preventDefault(); const to = '#/o/' + e.parent; closeViewer(true); history.replaceState(null, '', to); route(); } }, icon('folder'), t('open_folder'))), print, info));
+      h('div', { class: 'actions' }, slicersFor(e).map((s, i) => h('button', { type: 'button', class: 'btn' + (i ? '' : ' primary'), onclick: () => openSlicer(e, s) }, !i && icon('print'), t('open_in', SLICERS[s]))), downloadLink(e), onPhone && (e.kind === 'mesh' || e.kind === 'gcode') && h('p', { class: 'muted small' }, t('phone_hint')), h('a', { class: 'btn ghost', href: '#/o/' + e.parent, onclick: ev => { ev.preventDefault(); const to = '#/o/' + e.parent; closeViewer(true); history.replaceState(null, '', to); route(); } }, icon('folder'), t('open_folder'))), print, info, origin));
   const alive = () => viewer === v && v.files[v.index] === e;
   if (/\.(3mf|gcode|gco|g)$/.test(e.ext)) printPanel(e, print, alive);
+  originPanel(e, origin, alive);
   const none = msg => { if (alive()) pane.replaceChildren(h('div', { class: 'none' }, fileIcon(e), programOf(e) && h('p', null, h('strong', null, programOf(e)[0])), h('p', null, msg || t('no_preview')))); };
   const raw = `/api/v1/files/${e.id}/raw`;
   if (e.kind === 'mesh' || (e.kind === 'gcode' && e.ext !== '.bgcode')) showModel(e, pane, tools, fact, alive, none);
