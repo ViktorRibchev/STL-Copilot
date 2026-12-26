@@ -92,6 +92,29 @@ async function start() {
   if (!me) return gate(st.setup);
   if (me.must_change) return newPassword();
   shell(); route();
+  if (me.role === 'admin' && !prefs.welcomeOff) welcome();
+}
+// Beispiele: Laufwerk für die Compose-Datei und ein typischer Druckordner darauf
+const NAS = [['UGREEN', '/volume1', '/volume1/Name/3D'], ['Synology', '/volume1', '/volume1/3D-Druck'], ['QNAP', '/share/CACHEDEV1_DATA', '/share/CACHEDEV1_DATA/3D-Druck'],
+  ['Unraid', '/mnt/user', '/mnt/user/3D-Druck'], ['TrueNAS', '/mnt/POOL', '/mnt/POOL/3D-Druck'], ['Linux', '/srv', '/srv/3D-Druck']];
+function nasExamples() {
+  const out = h('div', { 'aria-live': 'polite' });
+  const show = ([name, drive, folder], btn) => {
+    row.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+    out.replaceChildren(h('pre', { class: 'compose' }, h('code', null, `volumes:\n  - ${drive}:/nas`)), h('p', { class: 'muted small' }, t('nas_example', folder, folder.replace(drive, '/nas'))));
+  };
+  const row = h('div', { class: 'segment', role: 'group', 'aria-label': t('nas_type') }, NAS.map(n => h('button', { type: 'button', onclick: e => show(n, e.currentTarget) }, n[0])));
+  show(NAS[0], row.firstChild);
+  return h('div', { class: 'nas' }, row, out, h('p', { class: 'muted small' }, t('nas_note')));
+}
+function welcome() {
+  const off = h('input', { type: 'checkbox', onchange: e => setPref('welcomeOff', e.target.checked) });
+  const dlg = h('dialog', { class: 'welcome', 'aria-labelledby': 'welcome-h', onclose: () => dlg.remove() },
+    h('h2', { id: 'welcome-h' }, t('welcome')), h('p', null, t('welcome_text')),
+    h('a', { class: 'btn primary', href: '#/einstellungen/bibliotheken', onclick: () => dlg.close() }, icon('folder'), t('to_libs')),
+    h('h3', null, t('nas_h')), h('p', null, t('nas_text')), nasExamples(),
+    h('div', { class: 'welcome-foot' }, h('label', null, off, t('welcome_off')), h('button', { type: 'button', class: 'btn', onclick: () => dlg.close() }, t('close'))));
+  document.body.append(dlg); dlg.showModal();
 }
 function gate(setup) {
   const err = h('p', { class: 'form-error', role: 'alert' });
@@ -170,7 +193,7 @@ async function watchScan(started) {
   clearTimeout(scanTimer); let s; try { s = await api('/scan'); } catch { return; }
   scanLine.hidden = !s.running; scanLine.textContent = s.running ? t('scanning', nf(s.seen)) : '';
   if (s.running) scanTimer = setTimeout(() => watchScan(true), 1000);
-  else if (started) { loadTree(); loadStats(); if (/^#\/?($|o\/|liste)/.test(location.hash) && !dirtyEditor && !viewer) route(); }
+  else if (started) { loadTree(); loadStats(); const libs = document.querySelector('.libs'); if (libs && !libs.querySelector('details[open]')) libs.reload(); if (/^#\/?($|o\/|liste)/.test(location.hash) && !dirtyEditor && !viewer) route(); }
 }
 
 // ------------------------------------------------------------ Vorschau-Flächen
@@ -473,7 +496,7 @@ async function apiTab() {
   }), fresh, box, h('p', null, h('a', { href: '/api/openapi.json', target: '_blank' }, t('api_doc'))));
 }
 async function libsTab() {
-  const box = h('div', null);
+  const box = h('div', { class: 'libs' });
   const load = async () => {
     const rows = await api('/libraries');
     box.replaceChildren(h('div', { class: 'items' }, rows.map(r => {
@@ -484,14 +507,17 @@ async function libsTab() {
     })));
   };
   const after = () => { load(); setTimeout(() => watchScan(true), 400); };
-  await load();
+  box.reload = guard(load); await load();
   const picker = h('div', { class: 'picker', hidden: true }), nm = h('input', { required: true, maxLength: 80 });
   const browse = guard(async p => {
-    const d = await api('/fs?path=' + encodeURIComponent(p || '')); picker.hidden = false; const base = d.path.split(/[\\/]/).pop(); if (d.parent) nm.value = base;
-    picker.replaceChildren(h('p', null, h('code', null, d.path)), h('ul', null, d.parent && h('li', null, h('button', { type: 'button', onclick: () => browse(d.parent) }, icon('left'), t('up'))), d.dirs.map(x => h('li', null, h('button', { type: 'button', onclick: () => browse(x.path) }, icon('folder'), x.name)))),
-      form([field(t('lib_name'), nm)], t('choose'), async () => { await api('/libraries', { method: 'POST', body: { name: nm.value.trim(), path: d.path } }); picker.hidden = true; after(); }));
+    const d = await api('/fs?path=' + encodeURIComponent(p || '')); picker.hidden = false; nm.value = d.parent ? d.path.split(/[\\/]/).pop() : '';
+    if (!d.path && !d.dirs.length) { picker.replaceChildren(h('p', null, t('nothing_mounted')), nasExamples()); return; }
+    picker.replaceChildren(h('p', null, d.choose ? h('code', null, d.path) : t('pick_folder')), h('ul', null, d.parent != null && h('li', null, h('button', { type: 'button', onclick: () => browse(d.parent) }, icon('left'), t('up'))), d.dirs.map(x => h('li', null, h('button', { type: 'button', onclick: () => browse(x.path) }, icon('folder'), x.name)))),
+      d.dirs.length ? '' : h('p', { class: 'muted small' }, t('no_subdirs')), !d.choose ? '' : form([field(t('lib_name'), nm)], t('choose'), async () => { await api('/libraries', { method: 'POST', body: { name: nm.value.trim(), path: d.path } }); picker.hidden = true; after(); }));
   });
-  return h('div', null, h('p', { class: 'muted' }, t('lib_text')), box, h('button', { type: 'button', class: 'btn', onclick: () => browse('') }, icon('folder'), t('add_lib')), picker);
+  if (!box.querySelector('.lib')) browse('');
+  return h('div', null, h('p', { class: 'muted' }, t('lib_text')), box, h('button', { type: 'button', class: 'btn', onclick: () => browse('') }, icon('folder'), t('add_lib')), picker,
+    h('details', { class: 'missing' }, h('summary', null, t('folder_missing')), h('p', null, t('nas_text')), nasExamples()));
 }
 async function usersTab() {
   const box = h('div', null), roles = ['leser', 'bearbeiter', 'admin'].map(r => [r, t(r)]);

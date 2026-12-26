@@ -4,7 +4,7 @@
 
 **Deine 3D-Druck-Sammlung im Browser.** STL-Copilot zeigt die Ordner auf deinem NAS oder Server als Projekte: mit drehbaren 3D-Vorschauen, Beschreibungen, Suche, Download und direktem Öffnen im Slicer.
 
-Version 1.5.2 · Entwickelt von [ossilampe](https://github.com/ossilampe) · Läuft in einem einzigen Docker-Container
+Version 1.5.3 · Entwickelt von [ossilampe](https://github.com/ossilampe) · Läuft in einem einzigen Docker-Container
 
 ![Projekte mit 3D-Vorschau](bilder/projekte-dunkel.png)
 
@@ -144,7 +144,7 @@ Beim Anklicken kommen alle Einzelheiten dazu: Menge je Filament, Platten mit Bil
 ### Das brauchst du
 
 - einen Server oder ein NAS mit **Docker** und **Docker Compose**
-- den Pfad zu deinem Ordner mit den Druckdateien
+- das Laufwerk, auf dem deine Druckdateien liegen, zum Beispiel `/volume1`
 
 Getestet ist STL-Copilot auf einem UGREEN-NAS mit Intel-/AMD-Prozessor (x86-64).
 
@@ -160,7 +160,7 @@ Die Ausgabe enthält zum Beispiel `uid=1000` und `gid=10`. Daraus wird im nächs
 
 ### 2. docker-compose.yml anlegen
 
-Mehr als diese eine Datei brauchst du nicht. Passe `user` und den Ordner unter `volumes` an:
+Mehr als diese eine Datei brauchst du nicht. Passe `user` und das Laufwerk vor `:/nas` an:
 
 ```yaml
 services:
@@ -175,15 +175,25 @@ services:
       TZ: Europe/Berlin
     volumes:
       - daten:/data                # Datenbank und Vorschauen
-      # links der Ordner auf dem Server, rechts der Name in STL-Copilot
-      - /pfad/zu/3D-Druck:/bibliotheken/3D-Druck
-      # weitere Ordner, ":ro" bedeutet schreibgeschützt
-      # - /pfad/zu/Archiv:/bibliotheken/Archiv:ro
+      - /volume1:/nas              # Laufwerk des NAS, die Ordner wählst du im Browser
 
 volumes:
   daten:
     name: stl-copilot-daten
 ```
+
+Das Laufwerk je nach Gerät (Nummer oder Name können bei dir anders sein):
+
+| Gerät | Zeile unter `volumes` | Beispiel für einen Druckordner |
+|---|---|---|
+| UGREEN | `- /volume1:/nas` | `/volume1/Name/3D` |
+| Synology | `- /volume1:/nas` | `/volume1/3D-Druck` |
+| QNAP | `- /share/CACHEDEV1_DATA:/nas` | `/share/CACHEDEV1_DATA/3D-Druck` |
+| Unraid | `- /mnt/user:/nas` | `/mnt/user/3D-Druck` |
+| TrueNAS | `- /mnt/POOL:/nas` | `/mnt/POOL/3D-Druck` |
+| Linux-Server | `- /srv:/nas` | `/srv/3D-Druck` |
+
+STL-Copilot liest das Laufwerk nicht von selbst ein, sondern nur die Ordner, die du auswählst. Der Container kommt aber an alles heran, was der Benutzer aus `user` darf. Möchtest du das enger fassen, gib nur einen Ordner frei, zum Beispiel `- /volume1/Name/3D:/bibliotheken/3D`. Er wird beim ersten Start automatisch zur Bibliothek.
 
 ### 3. Starten
 
@@ -200,7 +210,13 @@ Docker lädt das fertige Image der neuesten Version selbst herunter. Auf einem N
 > [!IMPORTANT]
 > Mach das direkt nach dem Start: Wer die Seite zuerst öffnet, wird Verwalter.
 
-Jeder Ordner unter `/bibliotheken/` wird beim ersten Start automatisch zur Bibliothek. Später eingebundene Ordner fügst du unter **Einstellungen → Bibliotheken** hinzu.
+### 5. Druckordner auswählen
+
+Nach der Anmeldung führt dich ein Fenster zu den **Bibliotheken**. Dort klickst du dich zu deinem Ordner durch und wählst **Diesen Ordner nehmen**.
+
+![Willkommensfenster mit Beispielen für verschiedene NAS](bilder/willkommen.png)
+
+Das Fenster erscheint bei jedem Neuladen, bis du **Nicht mehr anzeigen** ankreuzt. Weitere Ordner fügst du jederzeit unter **Einstellungen → Bibliotheken** hinzu.
 
 ### Was mit deinen Dateien passiert
 
@@ -250,7 +266,7 @@ docker compose pull
 docker compose up -d
 ```
 
-Möchtest du bei einer festen Version bleiben, schreibe statt `latest` zum Beispiel `1.5.2`.
+Möchtest du bei einer festen Version bleiben, schreibe statt `latest` zum Beispiel `1.5.3`.
 
 **Sichern:** Container stoppen, die Daten in eine Datei packen, wieder starten.
 
@@ -304,6 +320,7 @@ Benutzer, Bibliotheken und Tokens lassen sich nur im Browser verwalten, nicht mi
 | Problem | Lösung |
 |---|---|
 | Container startet nicht, „unable to open database file“ | Die Daten gehören einem anderen Benutzer, zum Beispiel weil `user` später geändert wurde. Trage die ursprüngliche Nummer wieder ein. |
+| Mein Ordner fehlt in der Auswahl | Das Laufwerk ist nicht freigegeben, siehe Schritt 2. Danach `docker compose up -d` ausführen. Sonst fehlt dem Benutzer aus `user` das Leserecht. |
 | Beschreibung lässt sich nicht speichern | Der Benutzer aus `user` darf in den Ordner nicht schreiben, oder er ist mit `:ro` eingebunden. |
 | Neue Dateien fehlen | Oben auf das Pfeil-Symbol klicken, dann wird neu eingelesen. |
 | Vorschau lädt lange | Beim ersten Mal werden die 3D-Daten vorbereitet, danach geht es schnell. |

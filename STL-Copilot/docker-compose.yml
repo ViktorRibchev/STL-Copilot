@@ -6,6 +6,8 @@ services:
     # Benutzer und Gruppe, denen die Dateien gehören ("id" auf dem Server zeigt die Nummern).
     # Nur mit Schreibrecht lassen sich Beschreibungen bearbeiten.
     user: "1000:1000"
+    # Nur nötig bei der Meldung "all predefined address pools have been fully subnetted":
+    # network_mode: bridge
     ports:
       - "8095:8080"
     environment:
@@ -15,10 +17,9 @@ services:
     volumes:
       # Datenbank, Vorschauen und Sicherungen der Beschreibungen
       - daten:/data
-      # Beliebig viele Ordner einbinden: links der Pfad auf dem Server, rechts der Name.
-      # ":ro" am Ende bindet einen Ordner schreibgeschützt ein.
-      - /pfad/zu/3D-Druck:/bibliotheken/3D-Druck
-      # - /pfad/zu/Archiv:/bibliotheken/Archiv:ro
+      # Laufwerk des NAS (links anpassen). Die Ordner wählst du später im Browser aus.
+      # ":ro" am Ende heißt schreibgeschützt, dann lassen sich keine Beschreibungen bearbeiten.
+      - /volume1:/nas
 
 volumes:
   daten:

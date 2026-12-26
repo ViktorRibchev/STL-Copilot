@@ -27,6 +27,8 @@ from . import NAME, VERSION, auth, db, previews, printinfo, scanner
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 LIB_ROOT = Path(os.environ.get("LIBRARY_ROOT", "/bibliotheken"))
+# Ganzes Laufwerk des NAS: wird nicht von selbst eingelesen, die Ordner wählt der Verwalter im Browser aus
+NAS_ROOT = Path(os.environ.get("NAS_ROOT", "/nas"))
 STATIC = Path(__file__).parent / "static"
 for _ext, _t in {".webp": "image/webp", ".md": "text/markdown", ".avif": "image/avif", ".js": "text/javascript",
                  ".svg": "image/svg+xml", ".m4v": "video/mp4", ".m4a": "audio/mp4", ".mov": "video/quicktime",
@@ -274,8 +276,8 @@ class Library(BaseModel):
 
 
 def library_path(text):
-    p, root = Path(os.path.realpath(text)), Path(os.path.realpath(LIB_ROOT))
-    if p != root and root not in p.parents:
+    p = Path(os.path.realpath(text))
+    if not any(p == r or r in p.parents for r in (Path(os.path.realpath(x)) for x in (LIB_ROOT, NAS_ROOT))):
         raise HTTPException(400, "ordner_ausserhalb")
     if not p.is_dir():
         raise HTTPException(400, "ordner_fehlt")
@@ -294,6 +296,8 @@ def libraries(user=Admin):
 @api.post("/libraries", tags=["Verwaltung"])
 def add_library(body: Library, user=Admin):
     path = library_path(body.path)
+    if path == os.path.realpath(NAS_ROOT):
+        raise HTTPException(400, "ordner_laufwerk")
     if db.one("SELECT 1 FROM libraries WHERE path=?", path):
         raise HTTPException(409, "ordner_schon_da")
     lid = db.run("INSERT INTO libraries(name,path,excludes) VALUES(?,?,?)", body.name, path, body.excludes).lastrowid
@@ -325,14 +329,22 @@ def delete_library(lid: int, user=Admin):
 @api.get("/fs", tags=["Verwaltung"])
 def browse(path: str = "", user=Admin):
     """Ordnerauswahl, begrenzt auf den eingebundenen Bereich."""
-    p = library_path(path or str(LIB_ROOT))
-    root = os.path.realpath(LIB_ROOT)
+    roots = [os.path.realpath(r) for r in (NAS_ROOT, LIB_ROOT) if r.is_dir()]
+    try:
+        roots = [r for r in roots if any(os.scandir(r))]
+    except OSError:
+        raise HTTPException(403, "nicht_lesbar")
+    if not path and len(roots) != 1:
+        return {"path": "", "parent": None, "choose": False, "dirs": [{"name": r, "path": r} for r in roots]}
+    p = library_path(path or roots[0])
+    top = "" if len(roots) > 1 else None
     try:
         dirs = sorted((e.name for e in os.scandir(p) if e.is_dir(follow_symlinks=False)
                        and not e.name.startswith((".", "@", "#"))), key=scanner.sort_key)
     except OSError:
         raise HTTPException(403, "nicht_lesbar")
-    return {"path": p, "parent": None if p == root else str(Path(p).parent),
+    return {"path": p, "parent": top if p in roots else str(Path(p).parent),
+            "choose": p != os.path.realpath(NAS_ROOT),
             "dirs": [{"name": d, "path": os.path.join(p, d)} for d in dirs]}
 
 

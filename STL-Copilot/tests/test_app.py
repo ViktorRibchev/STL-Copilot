@@ -49,6 +49,7 @@ def env(tmp_path, monkeypatch):
     (tmp_path / "aussen.txt").write_text("geheim")
     monkeypatch.setattr(db, "DATA", tmp_path / "data")
     monkeypatch.setattr(main, "LIB_ROOT", root)
+    monkeypatch.setattr(main, "NAS_ROOT", tmp_path / "nas")
     monkeypatch.setattr(scanner, "loop", lambda stop: None)
     auth._fails.clear()
     with TestClient(main.app) as c:
@@ -315,6 +316,33 @@ def test_paint_and_gcode_info(tmp_path):
     assert (p["time"], p["m"], p["layer"], p["layers"], p["g"]) == (1234, 2.5, .2, 99, None)
     f.write_text("G1 X1\nG1 X2 E3\n")
     assert printinfo.from_gcode(f) is None
+
+
+def test_nas_root(env):
+    """Das Laufwerk wird nicht von selbst eingelesen, einzelne Ordner darauf lassen sich auswählen."""
+    c, root, _ = env
+    assert c.get("/api/v1/fs").json()["path"] == os.path.realpath(root)
+    nas = root.parent / "nas"
+    (nas / "Tom" / "3D").mkdir(parents=True)
+    (nas / "Tom" / "3D" / "a.stl").write_bytes(stl(cube()))
+    top = c.get("/api/v1/fs").json()
+    assert not top["choose"] and [d["path"] for d in top["dirs"]] == [os.path.realpath(nas), os.path.realpath(root)]
+    d = c.get("/api/v1/fs", params={"path": str(nas)}).json()
+    assert d["parent"] == "" and not d["choose"] and [x["name"] for x in d["dirs"]] == ["Tom"]
+    assert c.get("/api/v1/fs", params={"path": str(nas / "Tom")}).json()["choose"]
+    assert c.get("/api/v1/fs", params={"path": str(root.parent)}).status_code == 400
+    n = len(c.get("/api/v1/libraries").json())
+    new = lambda p: c.post("/api/v1/libraries", json={"name": "Neu", "path": str(p)}, headers=H).status_code
+    assert new(nas) == 400 and new(root.parent) == 400 and new(nas / "Tom" / "3D") == 200
+    assert len(c.get("/api/v1/libraries").json()) == n + 1
+    scanner.scan_all()
+    assert [e["name"] for e in find(c, q="a.stl")] == ["a.stl"]
+
+
+def test_nothing_mounted(env, monkeypatch):
+    c, root, _ = env
+    monkeypatch.setattr(main, "LIB_ROOT", root / "Leer")
+    assert c.get("/api/v1/fs").json() == {"path": "", "parent": None, "choose": False, "dirs": []}
 
 
 def test_login_limit(env):
