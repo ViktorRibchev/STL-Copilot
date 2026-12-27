@@ -1133,6 +1133,9 @@ def signed_download(exp: int, sig: str, eid: int, fmt: str, name: str):
 
 # ---------------------------------------------------------------- Oberfläche
 app.include_router(api)
+from . import mcp  # noqa: E402  erst hier, weil mcp die Funktionen oben benutzt
+
+app.include_router(mcp.router)
 
 
 @app.get("/api/{rest:path}", include_in_schema=False)
