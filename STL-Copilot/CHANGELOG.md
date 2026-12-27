@@ -1,6 +1,6 @@
 # Änderungen
 
-Alle Versionen von STL-Copilot, die neueste zuerst. So aktualisierst du: **Menü → Update** oder [Anleitung](README.md#aktualisieren-und-sichern).
+Alle Versionen von STL-Copilot, die neueste zuerst. So aktualisierst du: **Menü → Update** oder [Anleitung](README.md#updating-and-backing-up).
 
 ## 1.7.1 · 26.12.2026
 
