@@ -299,6 +299,11 @@ const deleteBtn = (e, small) => !e.is_dir && canManage() && h('button', { type: 
   if (viewer) { closeViewer(true); history.replaceState(null, '', location.hash || '#/'); }
   route(); loadTree(); loadStats();
 }) }, icon('trash'), !small && t('del_file'));
+const deleteLibrary = guard(async (id, name, files, after) => {
+  const typed = prompt(t('del_lib_files_q', name, nf(files || 0))); if (typed === null) return;
+  if (typed.trim() !== name.trim()) throw new Error(errText('name_falsch'));
+  await api(`/libraries/${id}?files=true`, { method: 'DELETE' }); toast(t('deleted', name)); after(); loadTree(); loadStats();
+});
 const downloadLink = (e, small) => h('a', { class: small ? 'icon-btn' : 'btn', href: downloadUrl(e), download: '', title: e.is_dir ? t('download_zip') : t('download'), 'aria-label': e.is_dir ? t('download_zip') : t('download'), onclick: ev => ev.stopPropagation() }, icon('download'), !small && (e.is_dir ? t('download_zip') : t('download')));
 const quickSlice = e => { const [s] = slicersFor(e); return s && iconBtn('print', t('open_in', SLICERS[s]), ev => { ev.preventDefault(); ev.stopPropagation(); openSlicer(e, s); }); };
 
@@ -510,7 +515,7 @@ async function folderPage(id) {
   const f = data.folder, trail = data.crumbs.slice(0, -1);
   return h('div', null,
     h('nav', { class: 'crumbs', 'aria-label': t('path') }, h('a', { href: '#/' }, t('overview')), trail.map(c => [h('span', null, '/'), h('a', { href: '#/o/' + c.id }, c.name)])),
-    h('div', { class: 'head' }, h('div', { class: 'title' }, h('h1', null, f.name), starBtn(f)), h('div', { class: 'head-tools' }, f.files ? downloadLink(f) : '', viewBar(draw, guard(async () => { data = await api(`/folders/${id}?sort=${prefs.sort}`); draw(); })))),
+    h('div', { class: 'head' }, h('div', { class: 'title' }, h('h1', null, f.name), starBtn(f), !f.rel && canManage() && iconBtn('trash', t('del_lib'), () => deleteLibrary(f.lib, f.name, f.files, () => { if (/^#?\/?$/.test(location.hash)) route(); else go('#/'); }))), h('div', { class: 'head-tools' }, f.files ? downloadLink(f) : '', viewBar(draw, guard(async () => { data = await api(`/folders/${id}?sort=${prefs.sort}`); draw(); })))),
     h('div', { class: 'folder' }, descriptionBox(f, data.description, data.entries), modelLine(f, data), originLine(f, data.origin), box));
 }
 function descriptionBox(folder, d, entries) {
@@ -673,7 +678,8 @@ async function libsTab() {
       const nm = h('input', { value: r.name, required: true, maxLength: 80 }), ex = h('textarea', { rows: 3 }); ex.value = r.excludes;
       return h('details', { class: 'item lib' }, h('summary', null, h('strong', null, r.name), h('p', { class: 'muted' }, h('code', null, r.path), ` · ${r.status === 'fehlt' ? t('missing') : `${t('nfiles', r.files || 0)}, ${bytes(r.size || 0)}`} · ${r.writable ? t('writable') : t('readonly')} · ${r.scanned ? t('scanned', dateTime(r.scanned)) : t('not_scanned')}`)),
         form([field(t('lib_name'), nm), field(t('excludes'), ex)], t('save'), async () => { await api('/libraries/' + r.id, { method: 'PATCH', body: { name: nm.value.trim(), excludes: ex.value } }); toast(t('saved')); after(); }),
-        h('button', { type: 'button', class: 'btn small danger', onclick: guard(async () => { if (confirm(t('del_lib_q', r.name))) { await api('/libraries/' + r.id, { method: 'DELETE' }); after(); } }) }, t('remove')));
+        h('div', { class: 'head-tools' }, h('button', { type: 'button', class: 'btn small danger', onclick: guard(async () => { if (confirm(t('del_lib_q', r.name))) { await api('/libraries/' + r.id, { method: 'DELETE' }); after(); } }) }, t('remove')),
+        !desktop && h('button', { type: 'button', class: 'btn small danger', onclick: () => deleteLibrary(r.id, r.name, r.files, after) }, icon('trash'), t('del_lib'))));
     })));
   };
   const after = () => { load(); setTimeout(() => watchScan(true), 400); };

@@ -695,3 +695,59 @@ def test_delete_file(env):
     assert not find(c, q="teil 2.stl") and not db.one("SELECT 1 FROM origin_notes")
     assert c.get(f"/api/v1/folders/{f['parent']}").json()["folder"]["files"] == before - 1
     assert c.delete(f"/api/v1/files/{f['id']}", headers=H).status_code == 404
+
+
+def test_delete_library(env, monkeypatch):
+    c, root, halter = env
+    libs = {x["name"]: x["id"] for x in c.get("/api/v1/libraries").json()}
+    url = f"/api/v1/libraries/{libs['Werkstatt']}"
+    (root / "Werkstatt" / "link").symlink_to(root.parent / "aussen.txt")
+    # eine Bibliothek darin schützt den Ordner
+    inner = c.post("/api/v1/libraries", json={"name": "Innen", "path": str(halter)}, headers=H).json()["id"]
+    assert c.delete(url + "?files=true", headers=H).status_code == 409 and halter.exists()
+    assert c.delete(f"/api/v1/libraries/{inner}", headers=H).status_code == 200 and halter.exists()  # nur aus dem Index
+    # ganzes Laufwerk nie
+    whole = c.post("/api/v1/libraries", json={"name": "Alles", "path": str(root)}, headers=H).json()["id"]
+    for x in libs.values():
+        c.delete(f"/api/v1/libraries/{x}", headers=H)
+    assert c.delete(f"/api/v1/libraries/{whole}?files=true", headers=H).status_code == 409 and halter.exists()
+    c.delete(f"/api/v1/libraries/{whole}", headers=H)
+    lid = c.post("/api/v1/libraries", json={"name": "Werkstatt", "path": str(root / "Werkstatt")}, headers=H).json()["id"]
+    url = f"/api/v1/libraries/{lid}?files=true"
+    scanner.scan_all()
+    assert c.delete(url).status_code == 403 and halter.exists()  # ohne Header
+    monkeypatch.setattr(main.shutil, "rmtree", lambda p, onexc: onexc(None, p, OSError("ro")))
+    assert c.delete(url, headers=H).json()["detail"] == "loeschen_unvollstaendig" and find(c, q="teil 10")
+    monkeypatch.undo()
+    monkeypatch.setattr(main, "LIB_ROOT", root)
+    monkeypatch.setattr(db, "DATA", root.parent / "data")
+    assert c.delete(url, headers=H).status_code == 200
+    assert not (root / "Werkstatt").exists() and (root / "Leer").exists() and (root.parent / "aussen.txt").read_text() == "geheim"
+    assert not find(c, q="teil 10") and c.delete(url, headers=H).status_code == 404
+
+
+def test_delete_in_nested_libraries(env):
+    c, root, halter = env
+    stl_dir = halter / "STL"
+    c.post("/api/v1/libraries", json={"name": "Innen", "path": str(stl_dir)}, headers=H)
+    scanner.scan_all()
+    for name in ("teil 2.stl", "teil 10.stl"):  # danach ist der Ordner leer
+        hits = find(c, q=name)
+        assert len(hits) == 2
+        assert c.delete(f"/api/v1/files/{hits[0]['id']}", headers=H).status_code == 200
+        assert not find(c, q=name)
+    # Reste aus älteren Versionen: Datei weg, Eintrag noch da
+    (stl_dir / "rest.stl").write_bytes(stl(cube()))
+    scanner.scan_all()
+    (stl_dir / "rest.stl").unlink()
+    scanner.scan_all()
+    rest = find(c, q="rest.stl")
+    assert len(rest) == 1 and c.delete(f"/api/v1/files/{rest[0]['id']}", headers=H).status_code == 200
+    assert not find(c, q="rest.stl")
+    # ganze Bibliothek: auch aus der äußeren verschwunden
+    (stl_dir / "neu.stl").write_bytes(stl(cube()))
+    scanner.scan_all()
+    lid = next(x["id"] for x in c.get("/api/v1/libraries").json() if x["name"] == "Innen")
+    assert c.delete(f"/api/v1/libraries/{lid}?files=true", headers=H).status_code == 200
+    assert not stl_dir.exists() and not find(c, q="neu.stl") and "STL" not in [x["name"] for x in find(c)]
+    assert find(c, q="halter")
