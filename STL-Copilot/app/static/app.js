@@ -31,7 +31,7 @@ const ICONS = { mail: 'M3.5 6h17v12h-17zM3.5 7l8.5 6.5L20.5 7', check: 'M5 12.5l
   archive: 'M4 4h16v5H4zM5.5 9v11h13V9M10 13h4', cad: 'M4 20L15 9M12 6l6 6M14 4l6 6M4 20h6', other: 'M6 3h8l4 4v14H6zM14 3v4h4',
   clock: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 8v4.500l3 1.800',
   star: 'M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9l-5.2 2.8 1-5.9L3.500 9.700l5.900-.8z', search: 'M10.500 4a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM15.500 15.500L20 20',
-  download: 'M12 4v11M7.500 10.500L12 15l4.500-4.500M5 19.500h14', close: 'M6 6l12 12M18 6L6 18', left: 'M14.500 5.500L8 12l6.500 6.500', right: 'M9.500 5.500L16 12l-6.500 6.500', down: 'M6 9.500l6 6 6-6',
+  upload: 'M12 15V4M7.500 8.500L12 4l4.500 4.500M5 19.500h14', download: 'M12 4v11M7.500 10.500L12 15l4.500-4.500M5 19.500h14', close: 'M6 6l12 12M18 6L6 18', left: 'M14.500 5.500L8 12l6.500 6.500', right: 'M9.500 5.500L16 12l-6.500 6.500', down: 'M6 9.500l6 6 6-6',
   menu: 'M4 7h16M4 12h16M4 17h16', tree: 'M5 5h6M5 5v13h6M5 11.500h6M14 5h5M14 11.500h5M14 18h5', edit: 'M4 20l1-4.500L16 4.500l3.500 3.500L8.500 19z', refresh: 'M19 12a7 7 0 1 1-2-5l2 2M19 4v5h-5', heart: 'M12 20S4 15 4 9.300A4.300 4.300 0 0 1 12 7a4.300 4.300 0 0 1 8 2.300C20 15 12 20 12 20z',
   kacheln: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z', liste: 'M4 6h16M4 10h16M4 14h16M4 18h16', details: 'M4 5h5v5H4zM4 14h5v5H4zM12 6h8M12 9h5M12 15h8M12 18h5',
   print: 'M4 8l8-4 8 4-8 4zM4 12l8 4 8-4M4 16l8 4 8-4', home: 'M4 11l8-7 8 7v9h-5v-6H9v6H4z',
@@ -58,11 +58,11 @@ const iconBtn = (name, label, onclick, cls = '') => h('button', { type: 'button'
 async function api(path, { method = 'GET', body } = {}) {
   let r;
   try {
-    r = await fetch('/api/v1' + path, { method, headers: { 'x-stl-copilot': '1', ...(body !== undefined && { 'content-type': 'application/json' }) }, body: body === undefined ? undefined : JSON.stringify(body) });
+    r = await fetch('/api/v1' + path, { method, headers: { 'x-stl-copilot': '1', ...(body !== undefined && { 'content-type': body instanceof Blob ? 'application/octet-stream' : 'application/json' }) }, body: body === undefined || body instanceof Blob ? body : JSON.stringify(body) });
   } catch { throw new Error(errText('netz')); }
   const data = await r.json().catch(() => ({}));
   if (r.status === 401 && me) { me = null; start(); }
-  if (!r.ok) throw new Error(typeof data.detail === 'string' ? errText(data.detail) : errText(r.status === 422 ? 'eingabe' : 'netz'));
+  if (!r.ok) throw Object.assign(new Error(typeof data.detail === 'string' ? errText(data.detail) : errText(r.status === 422 ? 'eingabe' : 'netz')), { status: r.status });
   return data;
 }
 function toast(text, { error = false, action } = {}) {
@@ -173,11 +173,51 @@ function shell() {
     h('a', { class: 'brand', href: '#/' }, h('img', { src: 'logo-klein.svg', alt: '', width: 32, height: 32 }), h('span', { class: 'wide' }, 'STL-Copilot')),
     h('div', { class: 'search' }, icon('search'), q),
     h('a', { class: 'btn ghost wide', href: '#/spenden' }, icon('heart'), t('support')),
+    canUpload() && iconBtn('upload', t('upload'), () => { const pick = h('input', { type: 'file', multiple: true, onchange: () => uploadDialog([...pick.files]) }); pick.click(); }),
     me.can_write && iconBtn('refresh', t('scan'), guard(async () => { await api('/scan', { method: 'POST' }); setTimeout(() => watchScan(true), 300); })),
     h('div', { class: 'menu' }, menuBtn, pop)),
   h('div', { class: 'body' }, side, h('div', { class: 'shade', onclick: () => document.body.classList.remove('side-open') }), h('div', { class: 'content' }, scanLine, kpis, main)));
   shell.q = q; loadTree(); loadStats(); watchScan();
 }
+
+// ------------------------------------------------------------ Hochladen: Dateien ins Fenster ziehen, daraus wird eine Bibliothek
+const canUpload = () => me?.role === 'admin' && !desktop;
+function uploadDialog(files) {
+  if (!files.length) return;
+  const err = h('p', { class: 'form-error', role: 'alert' }), state = h('p', { class: 'muted', role: 'status' });
+  const name = h('input', { required: true, maxLength: 80, value: files[0].name.replace(/(\.gcode)?\.[^.]*$/, '').slice(0, 80) });
+  const ok = h('button', { class: 'btn primary' }, icon('upload'), t('upload_go')), cancel = h('button', { type: 'button', class: 'btn', onclick: () => dlg.close() }, t('cancel'));
+  const send = async () => {
+    const title = name.value.trim(), failed = []; let lib;
+    try { lib = await api('/libraries/new', { method: 'POST', body: { name: title } }); } catch (e) { throw e.status === 422 ? new Error(errText('dateiname')) : e; }
+    for (const [i, f] of files.entries()) {
+      state.textContent = t('upload_run', i + 1, files.length);
+      try { await api(`/libraries/${lib.id}/files/${encodeURIComponent(f.name)}`, { method: 'PUT', body: f }); } catch (e) { failed.push(`${f.name}: ${e.status === 422 ? errText('dateiname') : e.message}`); }
+    }
+    state.textContent = '';
+    // Nichts angekommen: keine leere Bibliothek zurücklassen
+    if (failed.length === files.length) { await api('/libraries/' + lib.id, { method: 'DELETE' }); throw new Error(failed.join('\n')); }
+    dlg.busy = false; dlg.close(); toast(t('upload_done', title, files.length - failed.length)); failed.forEach(x => toast(x, { error: true }));
+    await api('/scan', { method: 'POST' }); go('#/'); setTimeout(() => watchScan(true), 300);
+  };
+  const dlg = h('dialog', { class: 'welcome upload', 'aria-labelledby': 'upload-h', onclose: () => dlg.remove(), oncancel: e => { if (dlg.busy) e.preventDefault(); } },
+    h('form', { onsubmit: async e => {
+      e.preventDefault(); err.textContent = ''; dlg.busy = name.disabled = ok.disabled = cancel.disabled = true;
+      try { await send(); } catch (x) { err.textContent = x.message; }
+      dlg.busy = name.disabled = ok.disabled = cancel.disabled = false;
+    } }, h('h2', { id: 'upload-h' }, t('upload_title')), field(t('lib_name'), name),
+      h('ul', { class: 'muted small' }, files.map(f => h('li', null, `${f.name} (${bytes(f.size)})`))), state, err, h('div', { class: 'welcome-foot' }, cancel, ok)));
+  document.body.append(dlg); dlg.showModal(); name.select();
+}
+const dropping = e => canUpload() && !document.querySelector('dialog[open]') && e.dataTransfer?.types.includes('Files');
+addEventListener('dragover', e => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); if (dropping(e)) document.body.dataset.drop = t('upload_drop'); });
+addEventListener('dragleave', e => { if (!e.relatedTarget) delete document.body.dataset.drop; });
+addEventListener('drop', e => {
+  delete document.body.dataset.drop;
+  if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); // sonst öffnet der Browser die Datei
+  if (dropping(e)) uploadDialog([...e.dataTransfer.files]);
+});
+
 async function loadTree() {
   const branch = async parent => {
     const rows = await api('/tree' + (parent ? '?parent=' + parent : ''));

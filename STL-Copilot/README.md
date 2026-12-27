@@ -35,6 +35,7 @@ Alle Modelle in der Übersicht drehen sich, wenn du mit der Maus darüberfährst
 
 - Deine Ordnerstruktur ist die Projektstruktur, nichts wird importiert, verschoben oder umbenannt
 - Beliebig viele Bibliotheken, auf Wunsch schreibgeschützt
+- Dateien ins Fenster ziehen: daraus wird eine neue Bibliothek (Verwalter, nur Docker, `/bibliotheken` muss beschreibbar eingebunden sein)
 - Ansicht als Kacheln, Liste mit Details oder einfache Liste
 - Suche in Namen und Beschreibungen, Sortierung und Favoriten
 - Listen merken sich beim Zurückgehen die Stelle
@@ -260,7 +261,7 @@ Das Fenster erscheint bei jedem Neuladen, bis du **Nicht mehr anzeigen** ankreuz
 
 ### Was mit deinen Dateien passiert
 
-STL-Copilot verschiebt, löscht und benennt nichts um. Geschrieben wird nur eine einzige Sache: die Beschreibung (md-Datei), wenn du sie im Browser speicherst. Mit `:ro` hinter dem Ordner ist auch das ausgeschlossen.
+STL-Copilot verschiebt, löscht und benennt nichts um. Geschrieben wird nur zweierlei: die Beschreibung (md-Datei), wenn du sie im Browser speicherst, und Dateien, die du selbst hochlädst. Mit `:ro` hinter dem Ordner ist auch das ausgeschlossen.
 
 ### Zugriff von außen
 
