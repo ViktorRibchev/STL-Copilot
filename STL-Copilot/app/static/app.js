@@ -173,41 +173,47 @@ function shell() {
     h('a', { class: 'brand', href: '#/' }, h('img', { src: 'logo-klein.svg', alt: '', width: 32, height: 32 }), h('span', { class: 'wide' }, 'STL-Copilot')),
     h('div', { class: 'search' }, icon('search'), q),
     h('a', { class: 'btn ghost wide', href: '#/spenden' }, icon('heart'), t('support')),
-    canUpload() && iconBtn('upload', t('upload'), () => { const pick = h('input', { type: 'file', multiple: true, onchange: () => uploadDialog([...pick.files]) }); pick.click(); }),
+    canUpload() && iconBtn('upload', t('upload'), () => { const pick = h('input', { type: 'file', multiple: true, onchange: () => guard(uploadDialog)([...pick.files]) }); pick.click(); }),
     me.can_write && iconBtn('refresh', t('scan'), guard(async () => { await api('/scan', { method: 'POST' }); setTimeout(() => watchScan(true), 300); })),
     h('div', { class: 'menu' }, menuBtn, pop)),
   h('div', { class: 'body' }, side, h('div', { class: 'shade', onclick: () => document.body.classList.remove('side-open') }), h('div', { class: 'content' }, scanLine, kpis, main)));
   shell.q = q; loadTree(); loadStats(); watchScan();
 }
 
-// ------------------------------------------------------------ Hochladen: Dateien ins Fenster ziehen, daraus wird eine Bibliothek
+// ------------------------------------------------------------ Hochladen: Dateien ins Fenster ziehen, in einen Ordner oder als neue Bibliothek
 const canUpload = () => me?.role === 'admin' && !desktop;
-function uploadDialog(files) {
+async function uploadDialog(files) {
   if (!files.length) return;
+  const libs = await api('/folders'), open = +location.hash.match(/^#\/o\/(\d+)/)?.[1] || (/^#?\/?$/.test(location.hash) && libs.length === 1 && libs[0].id);
+  const here = open && (await api('/folders/' + open)).crumbs.map(c => c.name).join(' / ');
+  const to = h('select', { onchange: () => { nameField.hidden = name.disabled = !!to.value; } }, open && h('option', { value: String(open) }, here), h('option', { value: '' }, t('upload_new')),
+    libs.filter(l => l.id !== open).map(l => h('option', { value: String(l.id) }, l.name)));
   const err = h('p', { class: 'form-error', role: 'alert' }), state = h('p', { class: 'muted', role: 'status' });
   const name = h('input', { required: true, maxLength: 80, value: files[0].name.replace(/(\.gcode)?\.[^.]*$/, '').slice(0, 80) });
   const ok = h('button', { class: 'btn primary' }, icon('upload'), t('upload_go')), cancel = h('button', { type: 'button', class: 'btn', onclick: () => dlg.close() }, t('cancel'));
+  const nameField = field(t('lib_name'), name); nameField.hidden = name.disabled = !!to.value;
   const send = async () => {
-    const title = name.value.trim(), failed = []; let lib;
-    try { lib = await api('/libraries/new', { method: 'POST', body: { name: title } }); } catch (e) { throw e.status === 422 ? new Error(errText('dateiname')) : e; }
+    const title = to.value ? to.selectedOptions[0].text : name.value.trim(), failed = []; let lib;
+    if (!to.value) try { lib = await api('/libraries/new', { method: 'POST', body: { name: title } }); } catch (e) { throw e.status === 422 ? new Error(errText('dateiname')) : e; }
+    const folder = to.value || lib.folder;
     for (const [i, f] of files.entries()) {
       state.textContent = t('upload_run', i + 1, files.length);
-      try { await api(`/libraries/${lib.id}/files/${encodeURIComponent(f.name)}`, { method: 'PUT', body: f }); } catch (e) { failed.push(`${f.name}: ${e.status === 422 ? errText('dateiname') : e.message}`); }
+      try { await api(`/folders/${folder}/files/${encodeURIComponent(f.name)}`, { method: 'PUT', body: f }); } catch (e) { failed.push(`${f.name}: ${e.status === 422 ? errText('dateiname') : e.message}`); }
     }
     state.textContent = '';
     // Nichts angekommen: keine leere Bibliothek zurücklassen
-    if (failed.length === files.length) { await api('/libraries/' + lib.id, { method: 'DELETE' }); throw new Error(failed.join('\n')); }
+    if (failed.length === files.length) { if (lib) await api('/libraries/' + lib.id, { method: 'DELETE' }); throw new Error(failed.join('\n')); }
     dlg.busy = false; dlg.close(); toast(t('upload_done', title, files.length - failed.length)); failed.forEach(x => toast(x, { error: true }));
-    await api('/scan', { method: 'POST' }); go('#/'); setTimeout(() => watchScan(true), 300);
+    await api('/scan', { method: 'POST' }); go('#/o/' + folder); setTimeout(() => watchScan(true), 300);
   };
   const dlg = h('dialog', { class: 'welcome upload', 'aria-labelledby': 'upload-h', onclose: () => dlg.remove(), oncancel: e => { if (dlg.busy) e.preventDefault(); } },
     h('form', { onsubmit: async e => {
-      e.preventDefault(); err.textContent = ''; dlg.busy = name.disabled = ok.disabled = cancel.disabled = true;
+      e.preventDefault(); err.textContent = ''; dlg.busy = to.disabled = name.disabled = ok.disabled = cancel.disabled = true;
       try { await send(); } catch (x) { err.textContent = x.message; }
-      dlg.busy = name.disabled = ok.disabled = cancel.disabled = false;
-    } }, h('h2', { id: 'upload-h' }, t('upload_title')), field(t('lib_name'), name),
+      dlg.busy = to.disabled = ok.disabled = cancel.disabled = false; name.disabled = !!to.value;
+    } }, h('h2', { id: 'upload-h' }, t('upload')), field(t('upload_to'), to), nameField,
       h('ul', { class: 'muted small' }, files.map(f => h('li', null, `${f.name} (${bytes(f.size)})`))), state, err, h('div', { class: 'welcome-foot' }, cancel, ok)));
-  document.body.append(dlg); dlg.showModal(); name.select();
+  document.body.append(dlg); dlg.showModal(); if (to.value) ok.focus(); else name.select();
 }
 const dropping = e => canUpload() && !document.querySelector('dialog[open]') && e.dataTransfer?.types.includes('Files');
 addEventListener('dragover', e => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); if (dropping(e)) document.body.dataset.drop = t('upload_drop'); });
@@ -215,7 +221,7 @@ addEventListener('dragleave', e => { if (!e.relatedTarget) delete document.body.
 addEventListener('drop', e => {
   delete document.body.dataset.drop;
   if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); // sonst öffnet der Browser die Datei
-  if (dropping(e)) uploadDialog([...e.dataTransfer.files]);
+  if (dropping(e)) guard(uploadDialog)([...e.dataTransfer.files]);
 });
 
 async function loadTree() {

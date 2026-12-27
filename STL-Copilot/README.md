@@ -35,7 +35,7 @@ Alle Modelle in der Übersicht drehen sich, wenn du mit der Maus darüberfährst
 
 - Deine Ordnerstruktur ist die Projektstruktur, nichts wird importiert, verschoben oder umbenannt
 - Beliebig viele Bibliotheken, auf Wunsch schreibgeschützt
-- Dateien ins Fenster ziehen: daraus wird eine neue Bibliothek (Verwalter, nur Docker, `/bibliotheken` muss beschreibbar eingebunden sein)
+- Dateien ins Fenster ziehen: in den geöffneten Ordner, eine andere oder eine neue Bibliothek (Verwalter, nur Docker, `/bibliotheken` muss beschreibbar eingebunden sein)
 - Ansicht als Kacheln, Liste mit Details oder einfache Liste
 - Suche in Namen und Beschreibungen, Sortierung und Favoriten
 - Listen merken sich beim Zurückgehen die Stelle
