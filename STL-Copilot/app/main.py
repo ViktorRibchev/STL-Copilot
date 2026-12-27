@@ -7,6 +7,7 @@ import mimetypes
 import os
 import re
 import secrets
+import shutil
 import tempfile
 import threading
 import time
@@ -427,10 +428,30 @@ def patch_library(lid: int, body: LibraryPatch, user=Admin):
     return {"ok": True}
 
 
+def delete_library_files(lid):
+    lib = db.one("SELECT * FROM libraries WHERE id=?", lid)
+    if desktop.active or not lib:
+        raise HTTPException(404, "nicht_gefunden")
+    path = Path(library_path(lib["path"]))
+    # Nie ein ganzes Laufwerk und nie die Dateien einer anderen Bibliothek mitlöschen
+    others = [Path(os.path.realpath(r["path"])) for r in db.all_("SELECT path FROM libraries WHERE id<>?", lid)]
+    if path in (Path(os.path.realpath(r)) for r in (LIB_ROOT, NAS_ROOT)) or any(path in (o, *o.parents) for o in others):
+        raise HTTPException(409, "bibliothek_enthaelt_andere")
+    errors = []
+    shutil.rmtree(path, onexc=lambda _f, p, err: errors.append((p, err)))
+    # Ein eingebundener Ordner (Mount) lässt sich leeren, aber nicht entfernen
+    if path.exists() and any(path.iterdir()):
+        logging.getLogger("stl-copilot").warning("Löschen unvollständig: %s", errors[:5])
+        scanner.scan_library(lib)
+        raise HTTPException(403, "loeschen_unvollstaendig")
+
+
 @api.delete("/libraries/{lid}", tags=["Verwaltung"])
-def delete_library(lid: int, user=Admin):
-    """Entfernt die Bibliothek nur aus dem Index; auf der Festplatte wird nichts gelöscht."""
+def delete_library(lid: int, files: bool = False, user=Admin):
+    """Entfernt die Bibliothek aus dem Index. Nur mit `files=true` wird auch der Ordner samt Inhalt endgültig gelöscht."""
     with scanner.lock:
+        if files:
+            delete_library_files(lid)
         db.run("DELETE FROM libraries WHERE id=?", lid)
     return {"ok": True}
 
