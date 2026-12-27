@@ -397,6 +397,22 @@ async def upload_file(eid: int, request: Request, name: str = PathParam(max_leng
     return {"ok": True}
 
 
+def forget(path):
+    """Gelöschtes aus dem Index aller Bibliotheken nehmen: Bibliotheken können ineinander liegen, und einen leeren
+    Ordner hält das Einlesen für ein fehlendes Laufwerk und behielte die Einträge. Nur mit scanner.lock aufrufen."""
+    for lib in db.all_("SELECT * FROM libraries"):
+        root = Path(os.path.realpath(lib["path"]))
+        if root not in path.parents:
+            continue
+        rel = path.relative_to(root).as_posix()
+        e = db.one("SELECT id FROM entries WHERE lib=? AND rel=?", lib["id"], rel)
+        if e:
+            db.run(f"DELETE FROM entries WHERE {'parent' if path.exists() else 'id'}=?", e["id"])
+        # sonst erbt eine neue Datei gleichen Namens die Angaben
+        db.run("DELETE FROM origin_notes WHERE lib=? AND (rel=? OR substr(rel,1,?)=?)", lib["id"], rel, len(rel) + 1, rel + "/")
+        scanner._aggregate(lib)
+
+
 @api.delete("/files/{eid}", tags=["Verwaltung"])
 def delete_file(eid: int, user=Admin):
     """Löscht die Datei endgültig von der Festplatte."""
@@ -404,14 +420,13 @@ def delete_file(eid: int, user=Admin):
         raise HTTPException(404, "nicht_gefunden")
     with scanner.lock:
         e = entry(eid, False)
+        path = disk(entry(e["parent"], True)) / e["name"]
         try:
-            disk(e).unlink()
+            path.unlink(missing_ok=True)  # schon weg: dann nur noch den Eintrag entfernen
         except OSError as err:
             logging.getLogger("stl-copilot").warning("Löschen fehlgeschlagen: %s", err)
             raise HTTPException(403, "ordner_schreibgeschuetzt")
-        db.run("DELETE FROM origin_notes WHERE lib=? AND rel=?", e["lib"], e["rel"])  # sonst erbt sie eine neue Datei gleichen Namens
-        db.run("DELETE FROM entries WHERE id=?", eid)
-        scanner._aggregate(db.one("SELECT * FROM libraries WHERE id=?", e["lib"]))
+        forget(path)
     return {"ok": True}
 
 
@@ -444,6 +459,7 @@ def delete_library_files(lid):
         logging.getLogger("stl-copilot").warning("Löschen unvollständig: %s", errors[:5])
         scanner.scan_library(lib)
         raise HTTPException(403, "loeschen_unvollstaendig")
+    forget(path)
 
 
 @api.delete("/libraries/{lid}", tags=["Verwaltung"])

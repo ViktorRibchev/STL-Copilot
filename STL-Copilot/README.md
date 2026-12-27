@@ -261,7 +261,7 @@ Das Fenster erscheint bei jedem Neuladen, bis du **Nicht mehr anzeigen** ankreuz
 
 ### Was mit deinen Dateien passiert
 
-STL-Copilot verschiebt nichts und benennt nichts um. Gelöscht wird nur, was ein Verwalter über den Papierkorb löscht und bestätigt, eine Datei oder eine ganze Bibliothek, dann aber endgültig. Geschrieben wird nur zweierlei: die Beschreibung (md-Datei), wenn du sie im Browser speicherst, und Dateien, die du selbst hochlädst. Mit `:ro` hinter dem Ordner ist auch das ausgeschlossen.
+STL-Copilot verschiebt nichts und benennt nichts um. Gelöscht wird nur eine einzelne Datei, wenn ein Verwalter sie über den Papierkorb löscht und das bestätigt, dann aber endgültig. Geschrieben wird nur zweierlei: die Beschreibung (md-Datei), wenn du sie im Browser speicherst, und Dateien, die du selbst hochlädst. Mit `:ro` hinter dem Ordner ist auch das ausgeschlossen.
 
 ### Zugriff von außen
 
