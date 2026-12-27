@@ -1,15 +1,13 @@
-# Docker
+# STL-Copilot
 
-Eigene Docker-Projekte für NAS und Heimserver.
+Fork of [ossilampe/Docker](https://github.com/ossilampe/Docker), self-hosted Docker projects for NAS and home servers by [ossilampe](https://github.com/ossilampe).
 
-Entwickelt von [ossilampe](https://github.com/ossilampe).
-
-| | Projekt | Wofür | Stand |
+| | Project | What for | Status |
 |---|---|---|---|
-| <a href="STL-Copilot"><img src="STL-Copilot/app/static/logo.svg" width="56" alt="STL-Copilot"></a> | [STL-Copilot](STL-Copilot) | 3D-Druck-Ordner im Browser: 3D-Vorschau, Beschreibungen, Download und Öffnen im Slicer | Version 1.7.1 |
+| <a href="STL-Copilot"><img src="STL-Copilot/app/static/logo.svg" width="56" alt="STL-Copilot"></a> | [STL-Copilot](STL-Copilot) | 3D print folders in the browser: 3D preview, descriptions, download and open in the slicer | Version 1.7.1 plus [additions of this fork](STL-Copilot#what-this-fork-adds) |
 
-[![Projekte in STL-Copilot](STL-Copilot/bilder/projekte-dunkel.png)](STL-Copilot)
+[![Projects in STL-Copilot](STL-Copilot/bilder/projekte-dunkel.png)](STL-Copilot)
 
-STL-Copilot gibt es auch ohne Docker als Programm für den PC: [Windows](https://github.com/ossilampe/Windows).
+The original is also available without Docker as a program for the PC: [Windows](https://github.com/ossilampe/Windows).
 
-Dazu passende Handy-Apps liegen unter [Apps](https://github.com/ossilampe/Apps).
+Matching phone apps are in [Apps](https://github.com/ossilampe/Apps).

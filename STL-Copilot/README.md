@@ -1,195 +1,206 @@
-<p align="center"><img src="app/static/logo.svg" width="96" alt="Logo von STL-Copilot"></p>
+<p align="center"><img src="app/static/logo.svg" width="96" alt="STL-Copilot logo"></p>
 
 # STL-Copilot
 
-**Deine 3D-Druck-Sammlung im Browser.** STL-Copilot zeigt die Ordner auf deinem NAS, Server oder Windows-PC als Projekte: mit drehbaren 3D-Vorschauen, Beschreibungen, Suche, Download und direktem Öffnen im Slicer.
+**Your 3D print collection in the browser.** STL-Copilot shows the folders on your NAS, server or Windows PC as projects: with 3D previews you can rotate, descriptions, search, download and opening directly in the slicer.
 
-Version 1.7.1 · Entwickelt von [ossilampe](https://github.com/ossilampe) · Für NAS und Server (Docker) oder als [Windows-Programm](https://github.com/ossilampe/Windows/tree/main/STL-Copilot)
+Version 1.7.1 · Developed by [ossilampe](https://github.com/ossilampe) · For NAS and servers (Docker) or as a [Windows program](https://github.com/ossilampe/Windows/tree/main/STL-Copilot)
 
-![Projekte mit 3D-Vorschau](bilder/projekte-dunkel.png)
+![Projects with 3D preview](bilder/projekte-dunkel.png)
 
-Alle Modelle in der Übersicht drehen sich, wenn du mit der Maus darüberfährst oder daran ziehst:
+All models in the overview rotate when you move the mouse over them or drag them:
 
-![Drehende 3D-Vorschauen](bilder/drehen.gif)
+![Rotating 3D previews](bilder/drehen.gif)
 
-*Die Bilder zeigen Beispieldaten.*
+*The pictures show sample data and the German interface. The interface is also available in English.*
 
-## Inhalt
+## Contents
 
-- [Was es kann](#was-es-kann)
-- [Rundgang mit Bildern](#rundgang-mit-bildern)
-- [Installation mit Docker](#installation-mit-docker)
-- [Installation unter Windows](#installation-unter-windows)
-- [Passwort vergessen](#passwort-vergessen)
-- [Abgleich mit MakerWorld](#abgleich-mit-makerworld)
-- [Aktualisieren und sichern](#aktualisieren-und-sichern)
-- [Einstellungen im Container](#einstellungen-im-container)
-- [Android-App und API](#android-app-und-api)
-- [Hilfe bei Problemen](#hilfe-bei-problemen)
-- [Für Entwickler](#für-entwickler)
-- [Änderungen](CHANGELOG.md)
+- [What this fork adds](#what-this-fork-adds)
+- [What it can do](#what-it-can-do)
+- [Tour with pictures](#tour-with-pictures)
+- [Installation with Docker](#installation-with-docker)
+- [Installation on Windows](#installation-on-windows)
+- [Forgotten password](#forgotten-password)
+- [Matching with MakerWorld](#matching-with-makerworld)
+- [Updating and backing up](#updating-and-backing-up)
+- [Container settings](#container-settings)
+- [Android app and API](#android-app-and-api)
+- [MCP for Claude and other AI programs](#mcp-for-claude-and-other-ai-programs)
+- [Troubleshooting](#troubleshooting)
+- [For developers](#for-developers)
+- [Changes](CHANGELOG.md) (German)
 
-## Was es kann
+## What this fork adds
 
-**Sammlung und Ordner**
+- **Upload:** drop files into the window, or use the upload button. They go into the open folder, another library or a new one. Existing files are never overwritten.
+- **Delete:** the bin button deletes a file, or a whole library with its files, from disk for good, after a confirmation.
+- **MCP server** for Claude and other AI programs, see [below](#mcp-for-claude-and-other-ai-programs).
 
-- Deine Ordnerstruktur ist die Projektstruktur, nichts wird importiert, verschoben oder umbenannt
-- Beliebig viele Bibliotheken, auf Wunsch schreibgeschützt
-- Dateien ins Fenster ziehen: in den geöffneten Ordner, eine andere oder eine neue Bibliothek (Verwalter, nur Docker, `/bibliotheken` muss beschreibbar eingebunden sein)
-- Ansicht als Kacheln, Liste mit Details oder einfache Liste
-- Suche in Namen und Beschreibungen, Sortierung und Favoriten
-- Listen merken sich beim Zurückgehen die Stelle
+Only administrators can upload and delete, and only in the Docker version. For new libraries, `/bibliotheken` must be mounted and writable.
 
-**Vorschau und Druckangaben**
+These additions are not in the image `ghcr.io/ossilampe/stl-copilot` used in the instructions below. Build the image of this fork with `sh deploy/build.sh` in the root of the repository and use the tag it prints. The update button only works with the original image.
 
-- Drehbare 3D-Modelle für STL, 3MF, OBJ, STEP und GLB
-- G-Code als Druckbahnen, Schicht für Schicht
-- Druckzeit, Gewicht, Filamente mit Farbe und Einstellungen aus 3MF und G-Code
-- Maße und Volumen des Modells
-- Bauteilbilder aus Fusion-, SolidCraft- und FreeCAD-Dateien, eigene Symbole für weitere CAD-Programme
+## What it can do
 
-**Beschreibung und Herkunft**
+**Collection and folders**
 
-- md-Dateien im Ordner anzeigen und direkt im Browser bearbeiten
-- Urheber, Lizenz und Quelle anzeigen und selbst eintragen
-- [Abgleich mit MakerWorld](#abgleich-mit-makerworld): sehen, welche Projekte schon veröffentlicht sind, und die Beschreibung übernehmen
+- Your folder structure is the project structure; nothing is imported, moved or renamed
+- As many libraries as you like, read-only if you wish
+- View as tiles, list with details or simple list
+- Search in names and descriptions, sorting and favourites
+- Lists remember their position when you go back
 
-**Drucken und Herunterladen**
+**Preview and print details**
 
-- Am PC mit einem Klick in Bambu Studio oder OrcaSlicer öffnen
-- Einzelne Dateien oder ganze Ordner als ZIP laden
+- 3D models you can rotate for STL, 3MF, OBJ, STEP and GLB
+- G-code as toolpaths, layer by layer
+- Print time, weight, filaments with colour, and settings from 3MF and G-code
+- Dimensions and volume of the model
+- Part pictures from Fusion, SolidCraft and FreeCAD files, own icons for other CAD programs
 
-**Benutzer und Betrieb**
+**Description and origin**
 
-- Leser, Bearbeiter und Verwalter mit eigenen Rechten
-- API-Tokens für Apps und Skripte, mit QR-Code, einzeln sperrbar
-- Einrichtung im Browser und Updates per Knopfdruck
-- Hell oder dunkel, eigene Farben, Deutsch und Englisch, auch am Handy
+- Show md files in the folder and edit them directly in the browser
+- Show author, license and source, or enter them yourself
+- [Matching with MakerWorld](#matching-with-makerworld): see which projects are already published, and take over the description
 
-Was in welcher Version dazugekommen ist, steht in der [Änderungsliste](CHANGELOG.md) und unter [Releases](https://github.com/ossilampe/Docker/releases).
+**Printing and downloading**
 
-### Welche Dateien eine Vorschau haben
+- On a PC, open in Bambu Studio or OrcaSlicer with one click
+- Download single files or whole folders as ZIP
 
-| Art | Formate |
+**Users and operation**
+
+- Readers, editors and administrators with their own rights
+- API tokens for apps and scripts, with QR code, each revocable on its own
+- Setup in the browser and updates at the press of a button
+- Light or dark, your own colours, German and English, also on the phone
+
+What was added in which version is in the [change list](CHANGELOG.md) (German) and under [Releases](https://github.com/ossilampe/Docker/releases).
+
+### Which files have a preview
+
+| Kind | Formats |
 |---|---|
-| 3D-Modelle | STL, 3MF, OBJ, STEP/STP, GLB |
-| Druckbahnen | G-Code, `.gcode.3mf` |
-| Bilder | JPG, PNG, WebP, GIF, SVG, BMP, AVIF |
-| Dokumente und Text | PDF, MD, TXT, CSV, JSON, YAML, XML, SCAD, Quelltext |
-| Video und Ton | MP4, WebM, MP3, OGG, WAV |
-| Archive | ZIP (Inhaltsliste) |
+| 3D models | STL, 3MF, OBJ, STEP/STP, GLB |
+| Toolpaths | G-code, `.gcode.3mf` |
+| Images | JPG, PNG, WebP, GIF, SVG, BMP, AVIF |
+| Documents and text | PDF, MD, TXT, CSV, JSON, YAML, XML, SCAD, source code |
+| Video and audio | MP4, WebM, MP3, OGG, WAV |
+| Archives | ZIP (list of contents) |
 
-CAD-Dateien aus Fusion, SolidCraft, FreeCAD, Blender, SketchUp, SolidWorks, Inventor und weiteren Programmen bekommen ein eigenes farbiges Symbol und lassen sich herunterladen. Bei Fusion, SolidCraft und FreeCAD zeigt die Kachel das Bauteil, wenn in der Datei ein Vorschaubild steckt. In der Detailansicht jeder Datei stehen Urheber, Lizenz und Quelle, soweit sie in der Datei oder in einer `LICENSE.txt` daneben angegeben sind, zum Beispiel bei Modellen von MakerWorld und Thingiverse. Fehlen sie, lassen sie sich für einen ganzen Ordner oder eine einzelne Datei eintragen. Die Druckdateien bleiben dabei unverändert. Die Symbole sind selbst gezeichnet, alle Programmnamen gehören ihren jeweiligen Inhabern.
+CAD files from Fusion, SolidCraft, FreeCAD, Blender, SketchUp, SolidWorks, Inventor and other programs get their own coloured icon and can be downloaded. For Fusion, SolidCraft and FreeCAD the tile shows the part if the file contains a preview picture. The detail view of every file shows author, license and source where they are given in the file or in a `LICENSE.txt` next to it, for example for models from MakerWorld and Thingiverse. If they are missing, you can enter them for a whole folder or a single file. The print files themselves stay unchanged. The icons are drawn by the author; all program names belong to their respective owners.
 
-![CAD-Dateien mit Bauteilbild und Symbol](bilder/cad-vorschau.png)
+![CAD files with part picture and icon](bilder/cad-vorschau.png)
 
-## Rundgang mit Bildern
+## Tour with pictures
 
-### Projektordner
+### Project folder
 
-Ein Klick auf ein Projekt öffnet den Ordner mit Beschreibung und allen Dateien. Unterordner wie „STL“ oder „Bilder“ zählen zum Projekt.
+A click on a project opens the folder with its description and all files. Subfolders such as "STL" or "Bilder" (images) count as part of the project.
 
-![Geöffneter Projektordner](bilder/ordner.png)
+![Open project folder](bilder/ordner.png)
 
-### Beschreibung bearbeiten
+### Editing the description
 
-Links schreibst du, rechts siehst du das Ergebnis. Bilder aus dem Ordner fügst du über eine Auswahl ein. Vor jedem Speichern wird die alte Fassung gesichert.
+You write on the left and see the result on the right. Pictures from the folder are inserted from a selection. The old version is backed up before every save.
 
-![Beschreibung bearbeiten](bilder/beschreibung-bearbeiten.png)
+![Editing the description](bilder/beschreibung-bearbeiten.png)
 
-Gesucht wird nach `Beschreibung.md`, `README.md`, `description.md` und `index.md`, danach nach der ersten anderen md-Datei.
+STL-Copilot looks for `Beschreibung.md`, `README.md`, `description.md` and `index.md`, then for the first other md file.
 
-### Modell ansehen und im Slicer öffnen
+### Viewing a model and opening it in the slicer
 
-In der großen Ansicht siehst du Maße, Volumen und Bauplatte. Mit den Pfeiltasten blätterst du weiter.
+The large view shows dimensions, volume and build plate. The arrow keys take you to the next file.
 
-![3D-Ansicht eines STL-Modells](bilder/viewer-stl.png)
+![3D view of an STL model](bilder/viewer-stl.png)
 
-| 3MF | G-Code Schicht für Schicht |
+| 3MF | G-code layer by layer |
 |:---:|:---:|
-| ![3MF-Datei](bilder/viewer-3mf.png) | ![G-Code mit Schichtregler](bilder/viewer-gcode.png) |
+| ![3MF file](bilder/viewer-3mf.png) | ![G-code with layer slider](bilder/viewer-gcode.png) |
 
 > [!NOTE]
-> Die Slicer-Knöpfe gibt es nur am PC, denn Bambu Studio und OrcaSlicer laufen nicht auf dem Handy. Bei OrcaSlicer muss in dessen Einstellungen die Verknüpfung für `orcaslicer://`-Links eingeschaltet sein.
+> The slicer buttons are only available on a PC, because Bambu Studio and OrcaSlicer do not run on phones. For OrcaSlicer, the association for `orcaslicer://` links must be switched on in its settings.
 
-### Druckzeit, Gewicht und Filament
+### Print time, weight and filament
 
-STL-Copilot liest die Druckangaben aus 3MF- und G-Code-Dateien. Das Wichtigste steht schon auf der Kachel:
+STL-Copilot reads the print details from 3MF and G-code files. The most important ones are already on the tile:
 
-![Kacheln mit Druckzeit, Gewicht und Filamentfarben](bilder/druck-kacheln.png)
+![Tiles with print time, weight and filament colours](bilder/druck-kacheln.png)
 
-Beim Anklicken kommen alle Einzelheiten dazu: Menge je Filament, Platten mit Bild und Teilen, Schichthöhe, Füllung, Wände, Düse und Drucker.
+A click adds all the details: amount per filament, plates with picture and parts, layer height, infill, walls, nozzle and printer.
 
-| Geslicte Datei | Projektdatei |
+| Sliced file | Project file |
 |:---:|:---:|
-| ![Druckangaben einer geslicten Datei](bilder/druck-geslict.png) | ![Druckangaben einer Projektdatei](bilder/druck-projekt.png) |
+| ![Print details of a sliced file](bilder/druck-geslict.png) | ![Print details of a project file](bilder/druck-projekt.png) |
 
-| Datei | Filament, Farben, Einstellungen | Druckzeit und Mengen |
+| File | Filament, colours, settings | Print time and amounts |
 |---|:---:|:---:|
-| Geslicte Datei `.gcode.3mf` | ja | ja |
-| G-Code aus Bambu Studio, OrcaSlicer, PrusaSlicer | ja | ja |
-| G-Code aus Cura | teilweise | Zeit und Länge |
-| Projektdatei `.3mf` aus Bambu Studio oder OrcaSlicer | ja | nein |
+| Sliced file `.gcode.3mf` | yes | yes |
+| G-code from Bambu Studio, OrcaSlicer, PrusaSlicer | yes | yes |
+| G-code from Cura | partly | time and length |
+| Project file `.3mf` from Bambu Studio or OrcaSlicer | yes | no |
 
 > [!NOTE]
-> Projektdateien enthalten keine Druckzeit und keine Gramm, weil diese erst beim Slicen entstehen. Exportiere die Platte in Bambu Studio als geslicte Datei, wenn du sie sehen möchtest.
+> Project files contain no print time and no grams, because these only come from slicing. Export the plate in Bambu Studio as a sliced file if you want to see them.
 
-### Drei Ansichten
+### Three views
 
-| Kacheln | Liste mit Details | Liste |
+| Tiles | List with details | List |
 |:---:|:---:|:---:|
-| ![Kacheln](bilder/ansicht-kacheln.png) | ![Liste mit Details](bilder/ansicht-details.png) | ![Liste](bilder/ansicht-liste.png) |
+| ![Tiles](bilder/ansicht-kacheln.png) | ![List with details](bilder/ansicht-details.png) | ![List](bilder/ansicht-liste.png) |
 
-### Hell oder dunkel, wie du magst
+### Light or dark, as you like
 
-![Helles Design](bilder/projekte-hell.png)
+![Light design](bilder/projekte-hell.png)
 
-![Einstellungen für die Darstellung](bilder/einstellungen-darstellung.png)
+![Appearance settings](bilder/einstellungen-darstellung.png)
 
-### Am Handy
+### On the phone
 
-| Projekte | Ordner | Modell |
+| Projects | Folder | Model |
 |:---:|:---:|:---:|
-| ![Projekte am Handy](bilder/handy-projekte.png) | ![Ordner am Handy](bilder/handy-ordner.png) | ![Modell am Handy](bilder/handy-viewer.png) |
+| ![Projects on the phone](bilder/handy-projekte.png) | ![Folder on the phone](bilder/handy-ordner.png) | ![Model on the phone](bilder/handy-viewer.png) |
 
-### Benutzer verwalten
+### Managing users
 
-| Rolle | Ansehen und laden | Beschreibungen bearbeiten | Benutzer und Bibliotheken verwalten |
+| Role | View and download | Edit descriptions | Manage users and libraries |
 |---|:---:|:---:|:---:|
-| Leser | ja | nein | nein |
-| Bearbeiter | ja | ja | nein |
-| Verwalter | ja | ja | ja |
+| Reader | yes | no | no |
+| Editor | yes | yes | no |
+| Administrator | yes | yes | yes |
 
-![Benutzerverwaltung](bilder/einstellungen-benutzer.png)
+![User management](bilder/einstellungen-benutzer.png)
 
-### Bibliotheken und System
+### Libraries and system
 
-| Bibliotheken | System |
+| Libraries | System |
 |:---:|:---:|
-| ![Bibliotheken](bilder/einstellungen-bibliotheken.png) | ![Systemeinstellungen](bilder/einstellungen-system.png) |
+| ![Libraries](bilder/einstellungen-bibliotheken.png) | ![System settings](bilder/einstellungen-system.png) |
 
-## Installation mit Docker
+## Installation with Docker
 
-### Das brauchst du
+### What you need
 
-- einen Server oder ein NAS mit **Docker** und **Docker Compose**
-- das Laufwerk, auf dem deine Druckdateien liegen, zum Beispiel `/volume1`
+- a server or NAS with **Docker** and **Docker Compose**
+- the drive that holds your print files, for example `/volume1`
 
-Getestet ist STL-Copilot auf einem UGREEN-NAS mit Intel-/AMD-Prozessor (x86-64).
+STL-Copilot is tested on a UGREEN NAS with an Intel/AMD processor (x86-64).
 
-### 1. Benutzernummer herausfinden
+### 1. Find your user number
 
-Der Container soll mit dem Benutzer laufen, dem deine Dateien gehören:
+The container should run as the user who owns your files:
 
 ```bash
 id
 ```
 
-Die Ausgabe enthält zum Beispiel `uid=1000` und `gid=10`. Daraus wird im nächsten Schritt `user: "1000:10"`.
+The output contains, for example, `uid=1000` and `gid=10`. In the next step this becomes `user: "1000:10"`.
 
-### 2. docker-compose.yml anlegen
+### 2. Create docker-compose.yml
 
-Mehr als diese eine Datei brauchst du nicht. Passe `user` und das Laufwerk vor `:/nas` an:
+This one file is all you need. Adjust `user` and the drive in front of `:/nas`:
 
 ```yaml
 services:
@@ -197,16 +208,16 @@ services:
     image: ghcr.io/ossilampe/stl-copilot:latest
     container_name: stl-copilot
     restart: unless-stopped
-    user: "1000:1000"              # Benutzer- und Gruppennummer aus Schritt 1
+    user: "1000:1000"              # user and group number from step 1
     ports:
-      - "8095:8080"                # links der Port, unter dem du die Seite öffnest
+      - "8095:8080"                # on the left the port under which you open the page
     environment:
       TZ: Europe/Berlin
     volumes:
-      - daten:/data                # Datenbank und Vorschauen
-      - /volume1:/nas              # Laufwerk des NAS, die Ordner wählst du im Browser
+      - daten:/data                # database and previews
+      - /volume1:/nas              # drive of the NAS; you choose the folders in the browser
 
-  # Nur für den Update-Knopf im Menü, sonst diesen Block weglassen
+  # Only for the update button in the menu, otherwise leave this block out
   update:
     image: ghcr.io/ossilampe/stl-copilot:latest
     container_name: stl-copilot-update
@@ -223,67 +234,72 @@ volumes:
     name: stl-copilot-daten
 ```
 
-Das Laufwerk je nach Gerät (Nummer oder Name können bei dir anders sein):
+The drive depends on the device (number or name may differ on yours):
 
-| Gerät | Zeile unter `volumes` | Beispiel für einen Druckordner |
+| Device | Line under `volumes` | Example of a print folder |
 |---|---|---|
 | UGREEN | `- /volume1:/nas` | `/volume1/Name/3D` |
 | Synology | `- /volume1:/nas` | `/volume1/3D-Druck` |
 | QNAP | `- /share/CACHEDEV1_DATA:/nas` | `/share/CACHEDEV1_DATA/3D-Druck` |
 | Unraid | `- /mnt/user:/nas` | `/mnt/user/3D-Druck` |
 | TrueNAS | `- /mnt/POOL:/nas` | `/mnt/POOL/3D-Druck` |
-| Linux-Server | `- /srv:/nas` | `/srv/3D-Druck` |
+| Linux server | `- /srv:/nas` | `/srv/3D-Druck` |
 
-STL-Copilot liest das Laufwerk nicht von selbst ein, sondern nur die Ordner, die du auswählst. Der Container kommt aber an alles heran, was der Benutzer aus `user` darf. Möchtest du das enger fassen, gib nur einen Ordner frei, zum Beispiel `- /volume1/Name/3D:/bibliotheken/3D`. Er wird beim ersten Start automatisch zur Bibliothek.
+STL-Copilot does not scan the whole drive by itself, only the folders you choose. The container can, however, reach everything the user from `user` may access. To narrow this down, share just one folder, for example `- /volume1/Name/3D:/bibliotheken/3D`. It automatically becomes a library on the first start.
 
-### 3. Starten
+### 3. Start
 
 ```bash
 docker compose up -d
 ```
 
-Docker lädt das fertige Image der neuesten Version selbst herunter. Auf einem NAS kannst du den Text auch in der Docker-Oberfläche als neues Projekt einfügen.
+Docker downloads the ready-made image of the latest version itself. On a NAS you can also paste the text into the Docker interface as a new project.
 
-### 4. Ersten Zugang anlegen
+### 4. Create the first account
 
-Öffne `http://<adresse-des-servers>:8095` und lege deinen Zugang an.
+Open `http://<server-address>:8095` and create your account.
 
 > [!IMPORTANT]
-> Mach das direkt nach dem Start: Wer die Seite zuerst öffnet, wird Verwalter.
+> Do this right after the start: whoever opens the page first becomes administrator.
 
-### 5. Druckordner auswählen
+### 5. Choose print folders
 
-Nach der Anmeldung führt dich ein Fenster zu den **Bibliotheken**. Dort klickst du dich zu deinem Ordner durch und wählst **Diesen Ordner nehmen**.
+After signing in, a window takes you to the **Libraries**. Click through to your folder there and choose **Use this folder**.
 
-![Willkommensfenster mit Beispielen für verschiedene NAS](bilder/willkommen.png)
+![Welcome window with examples for different NAS devices](bilder/willkommen.png)
 
-Das Fenster erscheint bei jedem Neuladen, bis du **Nicht mehr anzeigen** ankreuzt. Weitere Ordner fügst du jederzeit unter **Einstellungen → Bibliotheken** hinzu.
+The window appears on every reload until you tick **Don't show again**. You can add more folders at any time under **Settings → Libraries**.
 
-### Was mit deinen Dateien passiert
+### What happens to your files
 
-STL-Copilot verschiebt nichts und benennt nichts um. Gelöscht wird nur eine einzelne Datei, wenn ein Verwalter sie über den Papierkorb löscht und das bestätigt, dann aber endgültig. Geschrieben wird nur zweierlei: die Beschreibung (md-Datei), wenn du sie im Browser speicherst, und Dateien, die du selbst hochlädst. Mit `:ro` hinter dem Ordner ist auch das ausgeschlossen.
+STL-Copilot moves and renames nothing. It only writes:
 
-### Zugriff von außen
+- the description (md file), when you save it in the browser, or a description from MakerWorld, when you ask for it or switch that on
+- files you upload yourself
 
-STL-Copilot ist für das Heimnetz gedacht. Von unterwegs nimmst du am besten ein VPN. Hinter einem Reverse-Proxy mit https trägst du dessen Adresse als `TRUSTED_PROXY` ein.
+It only deletes what an administrator deletes with the bin button and confirms, but then for good. With `:ro` after the folder, all of this is ruled out.
 
-## Installation unter Windows
+### Access from outside
 
-Es gibt STL-Copilot auch als normales Windows-Programm mit Setup, ohne Docker und ohne Anmeldung. Download und Anleitung: **[STL-Copilot für Windows](https://github.com/ossilampe/Windows/tree/main/STL-Copilot)**
+STL-Copilot is made for the home network. When you are away, a VPN is the best choice. Behind a reverse proxy with https, enter its address as `TRUSTED_PROXY`.
 
-## Passwort vergessen
+## Installation on Windows
 
-![Anmeldung mit Hilfe bei vergessenem Passwort](bilder/anmeldung.png)
+STL-Copilot is also available as a normal Windows program with a setup, without Docker and without signing in. Download and instructions: **[STL-Copilot for Windows](https://github.com/ossilampe/Windows/tree/main/STL-Copilot)**
 
-**Ein Benutzer hat sein Passwort vergessen:** Ein Verwalter setzt unter **Einstellungen → Benutzer** ein neues. Bei der nächsten Anmeldung muss der Benutzer ein eigenes vergeben.
+## Forgotten password
 
-**Kein Verwalter kommt mehr hinein:** Dann hilft die Konsole auf dem Server.
+![Sign-in page with help for a forgotten password](bilder/anmeldung.png)
+
+**A user has forgotten their password:** an administrator sets a new one under **Settings → Users**. The user has to choose their own at the next sign-in.
+
+**No administrator can get in any more:** then the console on the server helps.
 
 ```bash
 docker exec -it stl-copilot verwaltung passwort NAME
 ```
 
-Der Befehl löscht das alte Passwort, meldet alle Browser dieses Benutzers ab und zeigt ein Einmal-Passwort an:
+The command deletes the old password, signs out all browsers of this user and shows a one-time password (the output is in German):
 
 ```text
 Das Passwort von „Anna“ ist gelöscht, alle Browser sind abgemeldet.
@@ -293,34 +309,34 @@ Das Passwort von „Anna“ ist gelöscht, alle Browser sind abgemeldet.
 Beim nächsten Anmelden muss ein neues Passwort vergeben werden.
 ```
 
-| Befehl | Was er macht |
+| Command | What it does |
 |---|---|
-| `verwaltung benutzer` | zeigt alle Benutzer mit Rolle |
-| `verwaltung passwort NAME` | löscht das Passwort und gibt ein Einmal-Passwort aus |
-| `verwaltung passwort NAME --tokens-sperren` | löscht zusätzlich alle API-Tokens, zum Beispiel nach einem Handyverlust |
-| `verwaltung verwalter NAME` | gibt einen Benutzer frei und macht ihn zum Verwalter |
+| `verwaltung benutzer` | shows all users with their role |
+| `verwaltung passwort NAME` | deletes the password and prints a one-time password |
+| `verwaltung passwort NAME --tokens-sperren` | also deletes all API tokens, for example after losing a phone |
+| `verwaltung verwalter NAME` | unblocks a user and makes them administrator |
 
-Vor jeden Befehl gehört `docker exec -it stl-copilot`. Namen mit Leerzeichen setzt du in Anführungszeichen.
+Put `docker exec -it stl-copilot` in front of every command. Names with spaces go in quotation marks.
 
-## Abgleich mit MakerWorld
+## Matching with MakerWorld
 
-Unter **Einstellungen → MakerWorld** lässt sich das eigene Bambu-Konto eintragen, als Profilname, Kontonummer oder Link zu einem eigenen Modell. Ein Passwort ist nicht nötig, gelesen werden nur öffentliche Angaben. STL-Copilot zeigt dann bei jedem Projekt, ob es schon veröffentlicht ist, und filtert die Projekte danach. Zugeordnet wird über Dateinamen und genaue Dateigrößen, auf Wunsch auch von Hand.
+Under **Settings → MakerWorld** you can enter your own Bambu account, as a profile name, account number or link to one of your own models. No password is needed; only public information is read. STL-Copilot then shows for every project whether it is already published, and can filter the projects by that. Files are matched by name and exact size, or by hand if you prefer.
 
-Fehlt einem Projekt die Beschreibung, kann STL-Copilot die von MakerWorld als md-Datei in den Ordner legen, per Knopf oder automatisch. Vorhandene Beschreibungen werden nie überschrieben. Der Abgleich läuft einmal am Tag und nur, solange ein Konto eingetragen ist.
+If a project has no description, STL-Copilot can put the one from MakerWorld into the folder as an md file, at the press of a button or automatically. Existing descriptions are never overwritten. The matching runs once a day and only while an account is entered.
 
-![Projekt mit Schild „Auf MakerWorld“ und übernommener Beschreibung](bilder/makerworld-projekt.png)
+![Project with the badge "On MakerWorld" and a description taken from there](bilder/makerworld-projekt.png)
 
-| Konto eintragen | Urheber und Lizenz |
+| Entering the account | Author and license |
 |:---:|:---:|
-| ![Einstellungen für MakerWorld](bilder/einstellungen-makerworld.png) | ![Urheber und Lizenz in der Detailansicht](bilder/urheber.png) |
+| ![MakerWorld settings](bilder/einstellungen-makerworld.png) | ![Author and license in the detail view](bilder/urheber.png) |
 
-## Aktualisieren und sichern
+## Updating and backing up
 
-**Aktualisieren per Knopfdruck:** Unter **Menü → Update** siehst du als Verwalter die installierte und die neueste Version und kannst sie direkt installieren. Einstellungen und Benutzer bleiben erhalten.
+**Updating at the press of a button:** under **Menu → Update** an administrator sees the installed and the latest version and can install it directly. Settings and users are kept.
 
-![Update-Seite](bilder/update.png)
+![Update page](bilder/update.png)
 
-Dafür braucht es einen kleinen Helfer, weil sich ein Container nicht selbst austauschen kann. Er kommt aus demselben Image und steht in der Compose-Datei unter `services`:
+This needs a small helper, because a container cannot replace itself. It comes from the same image and goes under `services` in the compose file:
 
 ```yaml
   update:
@@ -331,25 +347,25 @@ Dafür braucht es einen kleinen Helfer, weil sich ein Container nicht selbst aus
     user: "0:0"
     network_mode: none
     volumes:
-      - daten:/data                # dieselbe Zeile wie bei stl-copilot
+      - daten:/data                # the same line as for stl-copilot
       - /var/run/docker.sock:/var/run/docker.sock
 ```
 
 > [!NOTE]
-> Der Helfer darf Docker steuern, das ist ein weitreichendes Recht. Er hat deshalb keinen Netzwerkzugang und kennt nur die Befehle „Status“ und „Update starten“. Den Austausch übernimmt [Watchtower](https://github.com/nicholas-fedor/watchtower), das nur dafür kurz gestartet wird und nur die Container von STL-Copilot anfasst. Möchtest du das nicht, lass den Block weg.
+> The helper may control Docker, which is a far-reaching right. That is why it has no network access and only knows the commands "status" and "start update". The replacement is done by [Watchtower](https://github.com/nicholas-fedor/watchtower), which is started briefly just for this and only touches the containers of STL-Copilot. If you do not want this, leave the block out.
 
-Einmal am Tag fragt STL-Copilot bei GitHub nach der neuesten Version. Mit `UPDATE_CHECK: "0"` unter `environment` schaltest du das ab.
+Once a day STL-Copilot asks GitHub for the latest version. `UPDATE_CHECK: "0"` under `environment` switches this off.
 
-**Aktualisieren von Hand:** Auf dem Server im Ordner der Compose-Datei ausführen, nicht in der Konsole des Containers.
+**Updating by hand:** run this on the server in the folder of the compose file, not in the console of the container.
 
 ```bash
 docker compose pull
 docker compose up -d
 ```
 
-Möchtest du bei einer festen Version bleiben, schreibe statt `latest` zum Beispiel `1.6.1`.
+To stay on a fixed version, write for example `1.6.1` instead of `latest`.
 
-**Sichern:** Container stoppen, die Daten in eine Datei packen, wieder starten.
+**Backing up:** stop the container, pack the data into a file, start it again.
 
 ```bash
 docker compose stop
@@ -357,73 +373,81 @@ docker run --rm -v stl-copilot-daten:/data:ro -v "$PWD":/ziel alpine tar czf /zi
 docker compose start
 ```
 
-In den Daten liegen Datenbank, Vorschauen und die alten Fassungen deiner Beschreibungen.
+The data contains the database, the previews and the old versions of your descriptions.
 
-## Einstellungen im Container
+## Container settings
 
-Diese Angaben sind freiwillig und kommen in der `docker-compose.yml` unter `environment`:
+These settings are optional and go under `environment` in `docker-compose.yml`:
 
-| Name | Bedeutung |
+| Name | Meaning |
 |---|---|
-| `TZ` | Zeitzone, zum Beispiel `Europe/Berlin` |
-| `ADMIN_USER`, `ADMIN_PASSWORD` | legt den ersten Verwalter beim Start an statt über die Webseite |
-| `TRUSTED_PROXY` | Adresse des Reverse-Proxys |
-| `PREVIEW_JOBS` | gleichzeitige Umwandlungen, Standard 2 |
-| `UPDATE_CHECK` | `0` schaltet die tägliche Abfrage nach neuen Versionen ab |
+| `TZ` | time zone, for example `Europe/Berlin` |
+| `ADMIN_USER`, `ADMIN_PASSWORD` | creates the first administrator at the start instead of on the web page |
+| `TRUSTED_PROXY` | address of the reverse proxy |
+| `PREVIEW_JOBS` | conversions at the same time, default 2 |
+| `UPDATE_CHECK` | `0` switches off the daily check for new versions |
 
-## Android-App und API
+## Android app and API
 
-Eine eigene Android-App ist geplant: **[STL-Copilot App](https://github.com/ossilampe/Apps/tree/main/Android/STL-Copilot-App)**
+An Android app is planned: **[STL-Copilot App](https://github.com/ossilampe/Apps/tree/main/Android/STL-Copilot-App)**
 
-Den Zugang dafür erstellst du unter **Einstellungen → Apps & API**. Nimm für jedes Gerät einen eigenen Token, dann kannst du ihn einzeln sperren.
+You create access for it under **Settings → Apps & API**. Use a separate token for every device, so that you can revoke each one on its own.
 
-![API-Token mit QR-Code](bilder/einstellungen-api.png)
+![API token with QR code](bilder/einstellungen-api.png)
 
-Für eigene Skripte: Alle Aufrufe beginnen mit `/api/v1`, die vollständige Beschreibung liegt auf deinem Server unter `/api/openapi.json`.
+For your own scripts: all calls start with `/api/v1`; the complete description is on your server under `/api/openapi.json`.
 
 ```bash
-curl -H "Authorization: Bearer sc_DEIN_TOKEN" "http://<adresse-des-servers>:8095/api/v1/entries?q=vase"
+curl -H "Authorization: Bearer sc_YOUR_TOKEN" "http://<server-address>:8095/api/v1/entries?q=vase"
 ```
 
-| Aufruf | Zweck |
+| Call | Purpose |
 |---|---|
-| `POST /app-login` | Name und Passwort gegen einen Token tauschen |
-| `GET /folders`, `GET /folders/{id}` | Bibliotheken, Ordnerinhalt mit Beschreibung |
-| `GET /entries?q=…&ext=.stl&projects=true` | Suche und Filter, seitenweise |
-| `GET /files/{id}/thumb`, `/geometry`, `/raw`, `/download` | Vorschaubild, 3D-Daten, Datei |
-| `GET /files/{id}/print`, `/plates/{n}` | Druckangaben, Bild einer Druckplatte |
-| `PUT /folders/{id}/description` | Beschreibung speichern (Token mit Schreibrecht) |
-| `PUT` und `DELETE /favorites/{id}` | Favoriten |
+| `POST /app-login` | exchange name and password for a token |
+| `GET /folders`, `GET /folders/{id}` | libraries, folder contents with description |
+| `GET /entries?q=…&ext=.stl&projects=true` | search and filter, page by page |
+| `GET /files/{id}/thumb`, `/geometry`, `/raw`, `/download` | preview picture, 3D data, file |
+| `GET /files/{id}/print`, `/plates/{n}` | print details, picture of a build plate |
+| `PUT /folders/{id}/description` | save the description (token with write access) |
+| `PUT` and `DELETE /favorites/{id}` | favourites |
 
-Benutzer, Bibliotheken und Tokens lassen sich nur im Browser verwalten, nicht mit einem Token.
+Users, libraries and tokens can only be managed in the browser, not with a token. The same goes for uploading and deleting.
 
-## Hilfe bei Problemen
+## MCP for Claude and other AI programs
 
-| Problem | Lösung |
+An MCP server (Streamable HTTP) runs under `/mcp` and takes the same tokens. It can search, read folders and print details, set favourites and, with a token that may edit, change descriptions. It cannot upload or delete.
+
+```bash
+claude mcp add --transport http stl-copilot http://<server-address>:8095/mcp --header "Authorization: Bearer sc_YOUR_TOKEN"
+```
+
+## Troubleshooting
+
+| Problem | Solution |
 |---|---|
-| Container startet nicht, „unable to open database file“ | Die Daten gehören einem anderen Benutzer, zum Beispiel weil `user` später geändert wurde. Trage die ursprüngliche Nummer wieder ein. |
-| Mein Ordner fehlt in der Auswahl | Das Laufwerk ist nicht freigegeben, siehe Schritt 2. Danach `docker compose up -d` ausführen. Sonst fehlt dem Benutzer aus `user` das Leserecht. |
-| Beschreibung lässt sich nicht speichern | Der Benutzer aus `user` darf in den Ordner nicht schreiben, oder er ist mit `:ro` eingebunden. |
-| Neue Dateien fehlen | Oben auf das Pfeil-Symbol klicken, dann wird neu eingelesen. |
-| Vorschau lädt lange | Beim ersten Mal werden die 3D-Daten vorbereitet, danach geht es schnell. |
-| Slicer öffnet sich nicht | Der Slicer muss auf diesem PC installiert sein. Bei OrcaSlicer die Link-Verknüpfung einschalten. |
-| Slicer öffnet sich, lädt aber nichts | Der PC erreicht den Server nicht unter dieser Adresse. Unter **Einstellungen → System** die richtige eintragen. |
-| „could not find an available … address pool“ beim Start | Docker hat keine freien Netze mehr. In der `docker-compose.yml` die Zeile `network_mode: bridge` ergänzen. |
+| The container does not start, "unable to open database file" | The data belongs to another user, for example because `user` was changed later. Enter the original number again. |
+| My folder is missing from the selection | The drive is not shared, see step 2. Then run `docker compose up -d`. Otherwise the user from `user` has no read access. |
+| The description cannot be saved | The user from `user` may not write to the folder, or it is mounted with `:ro`. |
+| New files are missing | Click the arrow icon at the top to scan again. |
+| The preview takes a long time | The 3D data is prepared the first time; after that it is fast. |
+| The slicer does not open | The slicer must be installed on this PC. For OrcaSlicer, switch on the link association. |
+| The slicer opens but loads nothing | The PC cannot reach the server under this address. Enter the right one under **Settings → System**. |
+| "could not find an available … address pool" at the start | Docker has no free networks left. Add the line `network_mode: bridge` to `docker-compose.yml`. |
 
-Meldungen des Containers zeigt `docker logs stl-copilot`.
+`docker logs stl-copilot` shows the messages of the container.
 
-## Für Entwickler
+## For developers
 
-Python mit FastAPI und SQLite, die Oberfläche ist reines JavaScript mit three.js und braucht keinen Build-Schritt.
+Python with FastAPI and SQLite; the interface is plain JavaScript with three.js and needs no build step.
 
-Image selbst bauen: `docker build -t stl-copilot .`
+Build the image yourself: `docker build -t stl-copilot .`
 
-Die Teile für das Windows-Programm liegen unter [Windows](https://github.com/ossilampe/Windows/tree/main/STL-Copilot).
+The parts for the Windows program are under [Windows](https://github.com/ossilampe/Windows/tree/main/STL-Copilot).
 
 ```bash
 pip install -r requirements.txt pytest httpx
 python -m pytest tests
-DATA_DIR=./daten LIBRARY_ROOT=/pfad uvicorn app.main:app --port 8095
+DATA_DIR=./daten LIBRARY_ROOT=/path uvicorn app.main:app --port 8095
 ```
 
-three.js liegt unter der MIT-Lizenz bei, siehe `app/static/vendor`.
+three.js is included under the MIT license, see `app/static/vendor`.
