@@ -396,6 +396,24 @@ async def upload_file(eid: int, request: Request, name: str = PathParam(max_leng
     return {"ok": True}
 
 
+@api.delete("/files/{eid}", tags=["Verwaltung"])
+def delete_file(eid: int, user=Admin):
+    """Löscht die Datei endgültig von der Festplatte."""
+    if desktop.active:
+        raise HTTPException(404, "nicht_gefunden")
+    with scanner.lock:
+        e = entry(eid, False)
+        try:
+            disk(e).unlink()
+        except OSError as err:
+            logging.getLogger("stl-copilot").warning("Löschen fehlgeschlagen: %s", err)
+            raise HTTPException(403, "ordner_schreibgeschuetzt")
+        db.run("DELETE FROM origin_notes WHERE lib=? AND rel=?", e["lib"], e["rel"])  # sonst erbt sie eine neue Datei gleichen Namens
+        db.run("DELETE FROM entries WHERE id=?", eid)
+        scanner._aggregate(db.one("SELECT * FROM libraries WHERE id=?", e["lib"]))
+    return {"ok": True}
+
+
 class LibraryPatch(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     excludes: str = Field("", max_length=5000)

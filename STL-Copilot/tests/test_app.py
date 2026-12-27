@@ -672,3 +672,26 @@ def test_upload(env):
     assert c.post("/api/v1/login", json={"name": "Eva", "password": PW}).status_code == 200
     assert c.put(up + "zwei.stl", content=b"x", headers=H).status_code == 403
     assert c.post("/api/v1/libraries/new", json={"name": "Eva"}, headers=H).status_code == 403
+
+
+def test_delete_file(env):
+    c, root, halter = env
+    f = find(c, q="teil 2.stl")[0]
+    path = halter / "STL" / "Teil 2.stl"
+    c.put(f"/api/v1/files/{f['id']}/origin", json={"author": "Ivo", "license": "", "source": ""}, headers=H)
+    assert db.one("SELECT 1 FROM origin_notes")
+    before = c.get(f"/api/v1/folders/{f['parent']}").json()["folder"]["files"]
+    assert c.delete(f"/api/v1/files/{f['parent']}", headers=H).status_code == 404  # Ordner nie
+    c.post("/api/v1/users", json={"name": "Eva", "password": PW, "role": "bearbeiter"}, headers=H)
+    tom = dict(c.cookies)
+    c.cookies.clear()
+    c.post("/api/v1/login", json={"name": "Eva", "password": PW})
+    assert c.delete(f"/api/v1/files/{f['id']}", headers=H).status_code == 403 and path.exists()
+    c.cookies.clear()
+    c.cookies.update(tom)
+    assert c.delete(f"/api/v1/files/{f['id']}").status_code == 403 and path.exists()  # ohne Header
+    assert c.delete(f"/api/v1/files/{f['id']}", headers=H).status_code == 200
+    assert not path.exists() and (halter / "STL" / "Teil 10.stl").exists()
+    assert not find(c, q="teil 2.stl") and not db.one("SELECT 1 FROM origin_notes")
+    assert c.get(f"/api/v1/folders/{f['parent']}").json()["folder"]["files"] == before - 1
+    assert c.delete(f"/api/v1/files/{f['id']}", headers=H).status_code == 404
