@@ -642,3 +642,29 @@ def test_ascii_stl_obj_gcode_simplify(tmp_path):
     # lose Dreiecke ohne gemeinsame Kanten
     loose = np.random.default_rng(1).random((200_000, 3, 3), np.float32)
     assert 0 < len(mesh.simplify(loose)) <= 4 * mesh.PREVIEW_TRIS
+
+
+def test_upload(env):
+    c, root, halter = env
+    lid = c.post("/api/v1/libraries/new", json={"name": "Кутия 1"}, headers=H).json()["id"]
+    up = f"/api/v1/libraries/{lid}/files/"
+    assert c.put(up + "капак.stl", content=stl(cube()), headers=H).status_code == 200
+    assert (root / "Кутия 1" / "капак.stl").read_bytes() == stl(cube())
+    assert c.put(up + "капак.stl", content=b"x", headers=H).json()["detail"] == "datei_schon_da"
+    assert (root / "Кутия 1" / "капак.stl").read_bytes() == stl(cube())
+    assert c.put(up + "virus.exe", content=b"x", headers=H).status_code == 415
+    for bad in ("..%2Fweg.stl", "..%5Cweg.stl", ".stl", ".x.stl"):
+        assert c.put(up + bad, content=b"x", headers=H).status_code in (404, 405, 422), bad
+    assert [p.name for p in (root / "Кутия 1").iterdir()] == ["капак.stl"]
+    for bad in ("..", ".", "a/b", " ", "", ".x"):
+        assert c.post("/api/v1/libraries/new", json={"name": bad}, headers=H).status_code == 422, bad
+    for taken in ("Кутия 1", "Werkstatt", "Leer"):
+        assert c.post("/api/v1/libraries/new", json={"name": taken}, headers=H).status_code == 409
+    scanner.scan_all()
+    assert "Кутия 1" in [r["name"] for r in c.get("/api/v1/folders").json()]
+    assert [x["name"] for x in find(c, q="капак")] == ["капак.stl"]
+    c.post("/api/v1/users", json={"name": "Eva", "password": PW, "role": "bearbeiter"}, headers=H)
+    c.cookies.clear()
+    assert c.post("/api/v1/login", json={"name": "Eva", "password": PW}).status_code == 200
+    assert c.put(up + "zwei.stl", content=b"x", headers=H).status_code == 403
+    assert c.post("/api/v1/libraries/new", json={"name": "Eva"}, headers=H).status_code == 403

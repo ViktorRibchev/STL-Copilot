@@ -19,6 +19,7 @@ from urllib.parse import quote, unquote
 
 import segno
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
+from fastapi import Path as PathParam
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from markdown_it import MarkdownIt
 from pydantic import BaseModel, Field
@@ -339,6 +340,59 @@ def add_library(body: Library, user=Admin):
     lid = db.run("INSERT INTO libraries(name,path,excludes) VALUES(?,?,?)", body.name, path, body.excludes).lastrowid
     scanner.wake.set()
     return {"id": lid}
+
+
+# Name eines neuen Ordners oder einer Datei: keine Pfade, nichts Verstecktes
+PLAIN = r"^[^/\\:*?\"<>|\x00-\x1f.\s]([^/\\:*?\"<>|\x00-\x1f]*[^/\\:*?\"<>|\x00-\x1f.\s])?$"
+
+
+class NewLibrary(BaseModel):
+    name: str = Field(max_length=80, pattern=PLAIN)
+
+
+@api.post("/libraries/new", tags=["Verwaltung"])
+def new_library(body: NewLibrary, user=Admin):
+    """Legt für hochgeladene Dateien einen leeren Ordner an und macht ihn zur Bibliothek."""
+    if desktop.active:
+        raise HTTPException(404, "nicht_gefunden")
+    path = LIB_ROOT / body.name
+    try:
+        path.mkdir(exist_ok=True)
+        if path.is_symlink() or any(path.iterdir()):
+            raise HTTPException(409, "bibliothek_schon_da")
+    except OSError as err:
+        logging.getLogger("stl-copilot").warning("Ordner nicht angelegt: %s", err)
+        raise HTTPException(403, "ordner_schreibgeschuetzt")
+    return add_library(Library(name=body.name, path=str(path)), user)
+
+
+@api.put("/libraries/{lid}/files/{name}", tags=["Verwaltung"])
+async def upload_file(lid: int, request: Request, name: str = PathParam(max_length=200, pattern=PLAIN), user=Admin):
+    """Legt eine Datei (roher Inhalt) oben in der Bibliothek ab, nie über eine vorhandene."""
+    lib = db.one("SELECT path FROM libraries WHERE id=?", lid)
+    if desktop.active or not lib:
+        raise HTTPException(404, "nicht_gefunden")
+    if scanner.classify(name)[0] == "other":
+        raise HTTPException(415, "dateityp")
+    target = Path(lib["path"]) / name
+    if target.exists():
+        raise HTTPException(409, "datei_schon_da")
+    try:
+        fd, tmp = tempfile.mkstemp(prefix=".stl-copilot-", dir=target.parent)
+        try:
+            with os.fdopen(fd, "wb") as f:
+                async for chunk in request.stream():
+                    f.write(chunk)
+            os.chmod(tmp, 0o664)
+            os.link(tmp, target)  # scheitert, wenn es die Datei inzwischen gibt
+        finally:
+            Path(tmp).unlink(missing_ok=True)
+    except FileExistsError:
+        raise HTTPException(409, "datei_schon_da")
+    except OSError as err:
+        logging.getLogger("stl-copilot").warning("Hochladen fehlgeschlagen: %s", err)
+        raise HTTPException(403, "ordner_schreibgeschuetzt")
+    return {"ok": True}
 
 
 class LibraryPatch(BaseModel):
