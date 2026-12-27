@@ -1,8 +1,8 @@
 """MCP-Server für KI-Programme wie Claude: POST /mcp mit einem API-Token (Einstellungen → Apps & API).
 
 Zustandslos nach "Streamable HTTP": jede Anfrage bekommt genau eine JSON-Antwort, es gibt keine Sitzungen und keinen
-SSE-Strom. Die Werkzeuge rufen die Funktionen der API auf, damit gelten dieselben Rechte. Hochladen, Löschen und
-Verwalten bleiben wie bei jedem Token dem Browser vorbehalten.
+SSE-Strom. Die Werkzeuge rufen die Funktionen der API auf, damit gelten dieselben Rechte. Dateien laufen nicht
+durch das Gespräch: das Programm schickt sie selbst an einen kurzlebigen Link. Löschen bleibt dem Browser vorbehalten.
 """
 import json
 from contextvars import ContextVar
@@ -76,11 +76,46 @@ def save_description(folder_id: FolderId, text: Annotated[str, Field(max_length=
     return {"file": d["file"], "version": d["version"]}
 
 
+def get_upload_links(folder_id: FolderId, file_names: Annotated[
+        list[Annotated[str, Field(max_length=200, pattern=main.PLAIN)]], Field(min_length=1, max_length=100)]):
+    """Upload local files into a folder. Returns one link per file name, valid for 15 minutes. Then run the returned curl command for each file, with the real local path in place of LOCAL_FILE. Existing files are never overwritten. Needs an administrator's token that may organise."""
+    auth.may_organize(_user.get())
+    out = []
+    for name in file_names:
+        try:
+            url = main.upload_link(folder_id, name, _base.get())
+            out.append({"file_name": name, "url": url, "command": f"curl -fsS -T 'LOCAL_FILE' '{url}'"})
+        except HTTPException as err:
+            out.append({"file_name": name, "error": err.detail})
+    return out
+
+
+def create_folder(name: Annotated[str, Field(description="Name of one folder, not a path")],
+                  parent_id: Annotated[int | None, Field(description="Folder to create it in; without it a new library is created")] = None):
+    """Create a folder, for example Miniatures or Parts, and return its id. An existing subfolder of that name is returned as it is. Needs an administrator's token that may organise."""
+    user, body = auth.may_organize(_user.get()), main.NewLibrary(name=name)
+    return {"id": main.new_library(body, user)["folder"] if parent_id is None else main.new_folder(parent_id, body, user)["id"]}
+
+
+def move(ids: Annotated[list[int], Field(min_length=1, max_length=200, description="File, folder or library ids")],
+         folder_id: Annotated[int, Field(description="Target folder")]):
+    """Move files or folders on disk into another folder to organise the collection. Ids and favorites stay the same. A moved library becomes a normal folder. Nothing is overwritten. Needs an administrator's token that may organise."""
+    user, out = auth.may_organize(_user.get()), {"moved": [], "errors": {}}
+    for i in ids:
+        try:
+            main.move_entry(i, main.Move(folder=folder_id), user)
+            out["moved"].append(i)
+        except HTTPException as err:
+            out["errors"][i] = err.detail
+    return out
+
+
 READ = {"readOnlyHint": True, "openWorldHint": False}
 WRITE = {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
 CALLS, TOOLS = {}, []
 for f, hints in ((list_libraries, READ), (search, READ), (get_folder, READ), (get_print_details, READ),
-                 (set_favorite, WRITE), (save_description, WRITE | {"destructiveHint": True})):
+                 (set_favorite, WRITE), (save_description, WRITE | {"destructiveHint": True}),
+                 (get_upload_links, WRITE), (create_folder, WRITE), (move, WRITE)):
     CALLS[f.__name__] = validate_call(f)
     TOOLS.append({"name": f.__name__, "description": f.__doc__, "inputSchema": TypeAdapter(f).json_schema(), "annotations": hints})
 

@@ -3,7 +3,7 @@
 # iac stack `stl-copilot` runs, tagged with upstream's VERSION (app/__init__.py, must stay x.y.z) and
 # our revision. The stack pins that tag (pull_policy: never), so a release is: bump `rev` here, then the tag in iac.
 set -eu
-rev=4
+rev=5
 cd "$(dirname "$0")/../STL-Copilot"
 version=$(sed -n 's/^VERSION = "\(.*\)"$/\1/p' app/__init__.py)
 docker build --pull -t "stl-copilot:$version-r$rev" .

@@ -58,7 +58,7 @@ const T = {
   slicer: ['Slicer', 'Slicer'], slicer_pref: ['Bevorzugter Slicer', 'Preferred slicer'],
   account: ['Konto', 'Account'], old_pw: ['Bisheriges Passwort', 'Current password'], new_pw: ['Neues Passwort', 'New password'], change_pw: ['Passwort ändern', 'Change password'],
   api: ['Apps & API', 'Apps & API'], api_text: ['Mit einem Token greift eine App oder ein Skript in deinem Namen auf STL-Copilot zu. Nimm für jedes Gerät einen eigenen, dann kannst du ihn einzeln sperren.', 'A token lets an app or script access STL-Copilot on your behalf. Use one per device so you can revoke it individually.'],
-  token_name: ['Bezeichnung, z. B. Handy', 'Label, e.g. phone'], scope: ['Rechte', 'Permissions'], lesen: ['Nur lesen', 'Read only'], schreiben: ['Lesen und Beschreibungen ändern', 'Read and edit descriptions'],
+  token_name: ['Bezeichnung, z. B. Handy', 'Label, e.g. phone'], scope: ['Rechte', 'Permissions'], lesen: ['Nur lesen', 'Read only'], schreiben: ['Lesen und Beschreibungen ändern', 'Read and edit descriptions'], verwalten: ['Lesen, ändern, hochladen und ordnen', 'Read, edit, upload and organise'],
   expires: ['Gültig', 'Valid'], forever: ['Unbegrenzt', 'Forever'], days: [n => `${n} Tage`, n => `${n} days`], create_token: ['Token erstellen', 'Create token'],
   token_once: ['Kopiere den Token jetzt, er wird nur dieses eine Mal angezeigt. Der QR-Code enthält Adresse und Token für eine App.', 'Copy the token now, it is shown only once. The QR code contains the address and token for an app.'],
   copy: ['Kopieren', 'Copy'], copied: ['Kopiert', 'Copied'], revoke: ['Sperren', 'Revoke'], last_used: ['Zuletzt benutzt', 'Last used'], never: ['noch nie', 'never'], until: [d => `bis ${d}`, d => `until ${d}`],
@@ -104,6 +104,14 @@ const T = {
   e_loeschen_unvollstaendig: ['Nicht alles ließ sich löschen. Prüfe die Rechte auf dem Server.', 'Not everything could be deleted. Check the permissions on the server.'],
   del_file: ['Datei löschen', 'Delete file'], del_file_q: [n => `„${n}“ endgültig von der Festplatte löschen? Das lässt sich nicht rückgängig machen.`, n => `Permanently delete “${n}” from disk? This cannot be undone.`],
   deleted: [n => `„${n}“ gelöscht`, n => `“${n}” deleted`],
+  move: ['Verschieben', 'Move'], move_to: ['Verschieben nach', 'Move to'], move_h: [n => `„${n}“ verschieben`, n => `Move “${n}”`], move_pick: ['Bitte wählen', 'Please choose'], move_here: [n => `Neuer Ordner in „${n}“`, n => `New folder in “${n}”`],
+  move_sub: ['Name des neuen Ordners', 'Name of the new folder'], move_sub_opt: ['Dort in einen neuen Ordner (freiwillig)', 'Into a new folder there (optional)'], move_go: ['Verschieben', 'Move'],
+  moved: [n => `„${n}“ verschoben`, n => `“${n}” moved`], move_show: ['Anzeigen', 'Show'],
+  e_name_schon_da: ['Im Zielordner gibt es schon etwas mit diesem Namen.', 'The target folder already contains something with this name.'],
+  e_ziel_im_ordner: ['Ein Ordner lässt sich nicht in sich selbst verschieben.', 'A folder cannot be moved into itself.'],
+  e_nicht_verschiebbar: ['Dieser Ordner lässt sich nicht verschieben: Er ist ein Laufwerk, oder in ihm liegt eine Bibliothek.', 'This folder cannot be moved: it is a drive, or it is or contains a library of its own.'],
+  e_ordner_ausgeschlossen: ['Ein Ordner mit diesem Namen wird von den Regeln der Bibliothek ausgeblendet.', 'A folder with this name is hidden by the rules of the library.'],
+  e_token_darf_nicht: ['Dieser Token darf nicht hochladen und ordnen.', 'This token may not upload and organise.'],
   upload: ['Dateien hochladen', 'Upload files'], upload_drop: ['Loslassen zum Hochladen', 'Drop to upload'],
   upload_to: ['Ziel', 'Upload to'], upload_new: ['Neue Bibliothek', 'New library'], upload_go: ['Hochladen', 'Upload'],
   upload_run: [(n, all) => `Datei ${n} von ${all} wird hochgeladen …`, (n, all) => `Uploading file ${n} of ${all} …`],
@@ -176,7 +184,7 @@ export const helpTexts = () => desktop ? [...HELP[lang].filter((_, i) => i !== 4
 export const slicerHelp = () => desktop ? WINDOWS_HELP[lang][0][1] : HELP[lang][4][1];
 const HELP = {
   de: [
-    ['Ordner und Projekte', ['STL-Copilot zeigt deine Ordner so, wie sie auf der Festplatte liegen. Ein Ordner mit Druckdateien gilt als Projekt. Unterordner wie „STL“, „Bilder“ oder „Dateien“ zählen zum Projekt darüber.', 'Neue Dateien erscheinen, sobald du den Ordner öffnest, sonst beim nächsten Einlesen. STL-Copilot verschiebt nichts. Geschrieben werden nur Beschreibungen und hochgeladene Dateien, gelöscht wird nur, was ein Verwalter über den Papierkorb löscht.']],
+    ['Ordner und Projekte', ['STL-Copilot zeigt deine Ordner so, wie sie auf der Festplatte liegen. Ein Ordner mit Druckdateien gilt als Projekt. Unterordner wie „STL“, „Bilder“ oder „Dateien“ zählen zum Projekt darüber.', 'Neue Dateien erscheinen, sobald du den Ordner öffnest, sonst beim nächsten Einlesen. Von sich aus ändert STL-Copilot nichts: Geschrieben werden nur Beschreibungen und hochgeladene Dateien, verschoben und gelöscht wird nur, was ein Verwalter verschiebt oder löscht.']],
     ['Vorschauen', ['Drehbar in 3D: STL, 3MF, OBJ, STEP und GLB. In der großen Ansicht zeigt G-Code die Druckbahnen Schicht für Schicht.', 'Direkt im Browser: Bilder, PDF, Videos, Audio, Texte, Markdown und der Inhalt von ZIP-Dateien.', 'Ziehe auf einer Kachel, um das Modell zu drehen. Klicke, um es groß zu öffnen. Mit den Pfeiltasten blätterst du weiter.']],
     ['Titelbild eines Ordners', ['Lege ein Bild mit dem Namen „cover“, „titel“ oder „vorschau“ in den Ordner, dann wird es angezeigt. Sonst nimmt STL-Copilot das erste 3D-Modell.']],
     ['Beschreibungen', ['STL-Copilot sucht in jedem Ordner nach Beschreibung.md, README.md, description.md oder index.md, sonst nach der ersten anderen md-Datei. Der Text ist auch durchsuchbar.', 'Vor jedem Speichern wird die alte Fassung im Datenordner unter „sicherungen“ abgelegt.']],
@@ -186,7 +194,7 @@ const HELP = {
     ['Apps und API', ['Unter Einstellungen → Apps & API erstellst du Tokens. Eine App schickt ihn bei jedem Aufruf mit: „Authorization: Bearer sc_…“. Alternativ holt sie sich mit Name und Passwort selbst einen Token über /api/v1/app-login.', 'Die vollständige Beschreibung aller Aufrufe liegt unter /api/openapi.json.']],
   ],
   en: [
-    ['Folders and projects', ['STL-Copilot shows your folders exactly as they are on disk. A folder with print files counts as a project. Subfolders such as “STL”, “Images” or “Files” belong to the project above.', 'New files appear as soon as you open the folder, otherwise with the next scan. STL-Copilot never moves anything. It only writes descriptions and uploaded files, and only deletes what an administrator deletes with the bin button.']],
+    ['Folders and projects', ['STL-Copilot shows your folders exactly as they are on disk. A folder with print files counts as a project. Subfolders such as “STL”, “Images” or “Files” belong to the project above.', 'New files appear as soon as you open the folder, otherwise with the next scan. STL-Copilot changes nothing on its own: it only writes descriptions and uploaded files, and only moves or deletes what an administrator moves or deletes.']],
     ['Previews', ['Rotatable in 3D: STL, 3MF, OBJ, STEP and GLB. In the large view, G-code shows the print paths layer by layer.', 'Directly in the browser: images, PDF, videos, audio, text, Markdown and the contents of ZIP files.', 'Drag on a tile to rotate the model. Click to open it. Use the arrow keys to move on.']],
     ['Folder cover', ['Put an image named “cover”, “title” or “preview” into the folder to use it. Otherwise STL-Copilot shows the first 3D model.']],
     ['Descriptions', ['In every folder STL-Copilot looks for Beschreibung.md, README.md, description.md or index.md, otherwise the first other md file. The text is searchable too.', 'Before each save the previous version is stored in the data folder under “sicherungen”.']],

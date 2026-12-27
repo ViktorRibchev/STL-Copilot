@@ -1,3 +1,4 @@
+import errno
 import hashlib
 import hmac
 import io
@@ -73,6 +74,7 @@ api = APIRouter(prefix="/api/v1")
 User = Depends(auth.current)
 Session = Depends(auth.session_only)
 Admin = Depends(auth.admin)
+Organizer = Depends(auth.organizer)
 
 
 @app.middleware("http")
@@ -200,7 +202,7 @@ def change_password(body: PasswordChange, request: Request, user=Session):
 
 class NewToken(BaseModel):
     name: str = Field(min_length=1, max_length=60)
-    scope: Literal["lesen", "schreiben"] = "lesen"
+    scope: Literal["lesen", "schreiben", "verwalten"] = "lesen"
     days: int | None = Field(None, ge=1, le=3650)
 
 
@@ -215,6 +217,8 @@ def create_token(body: NewToken, request: Request, user=Session):
     """Der Token wird nur dieses eine Mal gezeigt. Der QR-Code enthält Adresse und Token als JSON."""
     if body.scope == "schreiben" and user["role"] == "leser":
         raise HTTPException(403, "keine_schreibrechte")
+    if body.scope == "verwalten" and user["role"] != "admin":
+        raise HTTPException(403, "nur_admin")
     tid, tok = auth.new_token(user["id"], body.name, body.scope, body.days)
     buf = io.BytesIO()
     segno.make(json.dumps({"app": "stl-copilot", "url": base_url(request), "token": tok}), error="m").save(
@@ -352,7 +356,7 @@ class NewLibrary(BaseModel):
 
 
 @api.post("/libraries/new", tags=["Verwaltung"])
-def new_library(body: NewLibrary, user=Admin):
+def new_library(body: NewLibrary, user=Organizer):
     """Legt für hochgeladene Dateien einen leeren Ordner an und macht ihn zur Bibliothek."""
     if desktop.active:
         raise HTTPException(404, "nicht_gefunden")
@@ -370,8 +374,12 @@ def new_library(body: NewLibrary, user=Admin):
 
 
 @api.put("/folders/{eid}/files/{name}", tags=["Verwaltung"])
-async def upload_file(eid: int, request: Request, name: str = PathParam(max_length=200, pattern=PLAIN), user=Admin):
+async def upload_file(eid: int, request: Request, name: str = PathParam(max_length=200, pattern=PLAIN), user=Organizer):
     """Legt eine Datei (roher Inhalt) in einem Ordner ab, nie über eine vorhandene."""
+    return await store(eid, name, request)
+
+
+def upload_target(eid, name):
     if desktop.active:
         raise HTTPException(404, "nicht_gefunden")
     if scanner.classify(name)[0] == "other":
@@ -379,6 +387,11 @@ async def upload_file(eid: int, request: Request, name: str = PathParam(max_leng
     target = disk(entry(eid, True)) / name
     if target.exists():
         raise HTTPException(409, "datei_schon_da")
+    return target
+
+
+async def store(eid, name, request):
+    target = upload_target(eid, name)
     try:
         fd, tmp = tempfile.mkstemp(prefix=".stl-copilot-", dir=target.parent)
         try:
@@ -395,6 +408,107 @@ async def upload_file(eid: int, request: Request, name: str = PathParam(max_leng
         logging.getLogger("stl-copilot").warning("Hochladen fehlgeschlagen: %s", err)
         raise HTTPException(403, "ordner_schreibgeschuetzt")
     return {"ok": True}
+
+
+@api.post("/folders/{eid}/folders", tags=["Verwaltung"])
+def new_folder(eid: int, body: NewLibrary, user=Organizer):
+    """Legt einen Unterordner an. Gibt es ihn schon, kommt seine Nummer zurück."""
+    if desktop.active:
+        raise HTTPException(404, "nicht_gefunden")
+    with scanner.lock:
+        e = entry(eid, True)
+        path = disk(e) / body.name
+        try:
+            path.mkdir(exist_ok=True)
+        except FileExistsError:
+            raise HTTPException(409, "name_schon_da")
+        except OSError as err:
+            logging.getLogger("stl-copilot").warning("Ordner nicht angelegt: %s", err)
+            raise HTTPException(403, "ordner_schreibgeschuetzt")
+        lib = db.one("SELECT * FROM libraries WHERE id=?", e["lib"])
+        scanner._walk(lib, e["rel"], False)
+        scanner._aggregate(lib)
+        new = db.one("SELECT id FROM entries WHERE parent=? AND name=? AND is_dir=1", eid, body.name)
+    if not new:  # Verknüpfung oder von den Regeln der Bibliothek ausgeschlossen
+        raise HTTPException(409, "ordner_ausgeschlossen")
+    return new
+
+
+class Move(BaseModel):
+    folder: int = Field(description="Zielordner")
+
+
+@api.post("/entries/{eid}/move", tags=["Verwaltung"])
+def move_entry(eid: int, body: Move, user=Organizer):
+    """Verschiebt eine Datei, einen Ordner oder eine ganze Bibliothek in einen Ordner, nie über etwas Vorhandenes.
+    Nummer, Favoriten und Angaben bleiben erhalten; aus einer Bibliothek wird dabei ein gewöhnlicher Ordner."""
+    if desktop.active:
+        raise HTTPException(404, "nicht_gefunden")
+    with scanner.lock:
+        e, to = entry(eid), entry(body.folder, True)
+        src = disk(entry(e["parent"], True)) / e["name"] if e["parent"] else disk(e)
+        folder_path = disk(to)
+        dst = folder_path / src.name
+        if not src.exists():
+            raise HTTPException(404, "datei_fehlt")
+        # Eine Bibliothek zieht nur selbst um, sonst stimmt ihr Pfad nicht mehr. Laufwerke bleiben, wo sie sind.
+        libs = [Path(os.path.realpath(r["path"])) for r in
+                db.all_("SELECT path FROM libraries WHERE id<>?", 0 if e["rel"] else e["lib"])]
+        if os.path.ismount(src) or src in (Path(os.path.realpath(r)) for r in (LIB_ROOT, NAS_ROOT)) or any(
+                src in (p, *p.parents) for p in libs):
+            raise HTTPException(409, "nicht_verschiebbar")
+        if src in (folder_path, *folder_path.parents):
+            raise HTTPException(409, "ziel_im_ordner")
+        if os.path.lexists(dst):
+            raise HTTPException(409, "name_schon_da")
+        try:
+            relocate(src, dst)
+        except OSError as err:
+            logging.getLogger("stl-copilot").warning("Verschieben fehlgeschlagen: %s", err)
+            scanner.wake.set()
+            raise HTTPException(403, "ordner_schreibgeschuetzt")
+        reindex(e, to, src.name)
+        forget(src)
+        scanner._aggregate(db.one("SELECT * FROM libraries WHERE id=?", to["lib"]))
+    scanner.wake.set()  # das Ziel kann noch in weiteren Bibliotheken liegen
+    return {"ok": True}
+
+
+def relocate(src, dst):
+    try:
+        return os.rename(src, dst)
+    except OSError as err:
+        if err.errno != errno.EXDEV or not os.access(src.parent, os.W_OK):
+            raise
+    # anderes Laufwerk: erst vollständig kopieren, dann das Original entfernen
+    remove = shutil.rmtree if src.is_dir() else os.unlink
+    try:
+        shutil.copytree(src, dst, symlinks=True) if src.is_dir() else shutil.copy2(src, dst)
+    except OSError:
+        if dst.exists():
+            remove(dst)
+        raise
+    remove(src)
+
+
+def reindex(e, to, name):
+    """Hängt einen verschobenen Eintrag samt Inhalt im Index um, statt ihn neu einzulesen."""
+    old, new = e["rel"], f"{to['rel']}/{name}" if to["rel"] else name
+    below = "lib=? AND (?='' OR rel=? OR substr(rel,1,?)=?)"
+    span = lambda lib, rel: (lib, rel, rel, len(rel) + 1, rel + "/")  # noqa: E731
+    with db.transaction() as c:
+        for table in ("entries", "origin_notes", "mw_links"):
+            rows = c.execute(f"SELECT rowid AS n, * FROM {table} WHERE {below}", span(e["lib"], old)).fetchall()
+            c.execute(f"DELETE FROM {table} WHERE {below}", span(to["lib"], new))  # Reste, die es auf der Platte nicht mehr gab
+            for r in rows:
+                rel = new + (r["rel"][len(old):] if old else "/" + r["rel"] if r["rel"] else "")
+                c.execute(f"UPDATE {table} SET lib=?, rel=? WHERE rowid=?", (to["lib"], rel, r["n"]))
+                if table == "entries":
+                    text = "\n" + scanner.fold(r["descr"]) if r["descr"] else ""
+                    c.execute("UPDATE entries SET search=? WHERE id=?", (scanner.fold(rel) + text, r["id"]))
+        c.execute("UPDATE entries SET parent=?, name=?, skey=? WHERE id=?", (to["id"], name, scanner.sort_key(name), e["id"]))
+        if not old:
+            c.execute("DELETE FROM libraries WHERE id=?", (e["lib"],))
 
 
 def forget(path):
@@ -1166,6 +1280,22 @@ def signed_download(exp: int, sig: str, eid: int, fmt: str, name: str):
     if fmt == "3mf":
         path = previews.as_3mf(path, e)
     return send_file(path, name)
+
+
+def upload_link(eid, name, base):
+    """Adresse, an die ein Programm ohne Anmeldung 15 Minuten lang genau diese eine Datei schicken kann."""
+    upload_target(eid, name)
+    exp = int(time.time()) + 900
+    return f"{base}/dl/{exp}/{sign(eid, 'neu/' + name, exp)}/{eid}/neu/{quote(name)}"
+
+
+@app.put("/dl/{exp}/{sig}/{eid}/neu/{name}", include_in_schema=False)
+async def signed_upload(exp: int, sig: str, eid: int, request: Request, name: str = PathParam(max_length=200, pattern=PLAIN)):
+    if exp < time.time() or not hmac.compare_digest(sig.encode(), sign(eid, "neu/" + name, exp).encode()):
+        raise HTTPException(403, "Link ist abgelaufen")
+    done = await store(eid, name, request)
+    scanner.wake.set()
+    return done
 
 
 # ---------------------------------------------------------------- Oberfläche

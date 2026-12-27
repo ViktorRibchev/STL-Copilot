@@ -35,9 +35,10 @@ All models in the overview rotate when you move the mouse over them or drag them
 
 - **Upload:** drop files into the window, or use the upload button. They go into the open folder, another library or a new one. Existing files are never overwritten.
 - **Delete:** the bin button deletes a file, or a whole library with its files, from disk for good, after a confirmation.
+- **Organise:** the move button puts a file, a folder or a whole library into another folder, a new folder or a new library, for example Miniatures or Parts. The files really move on disk; favourites stay.
 - **MCP server** for Claude and other AI programs, see [below](#mcp-for-claude-and-other-ai-programs).
 
-Only administrators can upload and delete, and only in the Docker version. For new libraries, `/bibliotheken` must be mounted and writable.
+Only administrators can upload, move and delete, and only in the Docker version. For new libraries, `/bibliotheken` must be mounted and writable.
 
 These additions are not in the image `ghcr.io/ossilampe/stl-copilot` used in the instructions below. Build the image of this fork with `sh deploy/build.sh` in the root of the repository and use the tag it prints. The update button only works with the original image.
 
@@ -45,7 +46,7 @@ These additions are not in the image `ghcr.io/ossilampe/stl-copilot` used in the
 
 **Collection and folders**
 
-- Your folder structure is the project structure; nothing is imported, moved or renamed
+- Your folder structure is the project structure; nothing is imported or renamed, and only an administrator moves things
 - As many libraries as you like, read-only if you wish
 - View as tiles, list with details or simple list
 - Search in names and descriptions, sorting and favourites
@@ -410,12 +411,19 @@ curl -H "Authorization: Bearer sc_YOUR_TOKEN" "http://<server-address>:8095/api/
 | `GET /files/{id}/print`, `/plates/{n}` | print details, picture of a build plate |
 | `PUT /folders/{id}/description` | save the description (token with write access) |
 | `PUT` and `DELETE /favorites/{id}` | favourites |
+| `PUT /folders/{id}/files/{name}` | upload a file (raw content) * |
+| `POST /folders/{id}/folders`, `POST /libraries/new` | create a folder or a library * |
+| `POST /entries/{id}/move` | move a file, folder or library * |
 
-Users, libraries and tokens can only be managed in the browser, not with a token. The same goes for uploading and deleting.
+\* needs an administrator's token with the permission **Read, edit, upload and organise**.
+
+Users, tokens and existing libraries can only be managed in the browser, not with a token. The same goes for deleting.
 
 ## MCP for Claude and other AI programs
 
-An MCP server (Streamable HTTP) runs under `/mcp` and takes the same tokens. It can search, read folders and print details, set favourites and, with a token that may edit, change descriptions. It cannot upload or delete.
+An MCP server (Streamable HTTP) runs under `/mcp` and takes the same tokens. It can search, read folders and print details, set favourites and, with a token that may edit, change descriptions. With an administrator's token that has the permission **Read, edit, upload and organise** it can also upload files, create folders and libraries, and move files, folders and libraries. It cannot delete.
+
+To upload, the program asks for a link per file and sends the file there itself (`curl`), so it needs a shell on the computer that holds the files, as Claude Code has. A link is valid for 15 minutes and for that one file. Behind a reverse proxy with its own login, `/mcp` and `/dl/` must be reachable without that login.
 
 ```bash
 claude mcp add --transport http stl-copilot http://<server-address>:8095/mcp --header "Authorization: Bearer sc_YOUR_TOKEN"
