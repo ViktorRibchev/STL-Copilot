@@ -646,8 +646,8 @@ def test_ascii_stl_obj_gcode_simplify(tmp_path):
 
 def test_upload(env):
     c, root, halter = env
-    lid = c.post("/api/v1/libraries/new", json={"name": "Кутия 1"}, headers=H).json()["id"]
-    up = f"/api/v1/libraries/{lid}/files/"
+    lid = c.post("/api/v1/libraries/new", json={"name": "Кутия 1"}, headers=H).json()["folder"]
+    up = f"/api/v1/folders/{lid}/files/"
     assert c.put(up + "капак.stl", content=stl(cube()), headers=H).status_code == 200
     assert (root / "Кутия 1" / "капак.stl").read_bytes() == stl(cube())
     assert c.put(up + "капак.stl", content=b"x", headers=H).json()["detail"] == "datei_schon_da"
@@ -656,6 +656,10 @@ def test_upload(env):
     for bad in ("..%2Fweg.stl", "..%5Cweg.stl", ".stl", ".x.stl"):
         assert c.put(up + bad, content=b"x", headers=H).status_code in (404, 405, 422), bad
     assert [p.name for p in (root / "Кутия 1").iterdir()] == ["капак.stl"]
+    sub = f"/api/v1/folders/{find(c, projects=True, q='halter')[0]['id']}/files/neu.stl"
+    assert c.put(sub, content=stl(cube()), headers=H).status_code == 200 and (halter / "neu.stl").is_file()
+    stl_id = find(c, ext=".stl")[0]["id"]
+    assert c.put(f"/api/v1/folders/{stl_id}/files/neu.stl", content=b"x", headers=H).status_code == 404
     for bad in ("..", ".", "a/b", " ", "", ".x"):
         assert c.post("/api/v1/libraries/new", json={"name": bad}, headers=H).status_code == 422, bad
     for taken in ("Кутия 1", "Werkstatt", "Leer"):

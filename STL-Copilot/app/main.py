@@ -363,18 +363,19 @@ def new_library(body: NewLibrary, user=Admin):
     except OSError as err:
         logging.getLogger("stl-copilot").warning("Ordner nicht angelegt: %s", err)
         raise HTTPException(403, "ordner_schreibgeschuetzt")
-    return add_library(Library(name=body.name, path=str(path)), user)
+    lid = add_library(Library(name=body.name, path=str(path)), user)["id"]
+    scanner.scan_library(db.one("SELECT * FROM libraries WHERE id=?", lid))  # damit es den Ordner im Index schon gibt
+    return {"id": lid, "folder": db.one("SELECT id FROM entries WHERE lib=? AND rel=''", lid)["id"]}
 
 
-@api.put("/libraries/{lid}/files/{name}", tags=["Verwaltung"])
-async def upload_file(lid: int, request: Request, name: str = PathParam(max_length=200, pattern=PLAIN), user=Admin):
-    """Legt eine Datei (roher Inhalt) oben in der Bibliothek ab, nie über eine vorhandene."""
-    lib = db.one("SELECT path FROM libraries WHERE id=?", lid)
-    if desktop.active or not lib:
+@api.put("/folders/{eid}/files/{name}", tags=["Verwaltung"])
+async def upload_file(eid: int, request: Request, name: str = PathParam(max_length=200, pattern=PLAIN), user=Admin):
+    """Legt eine Datei (roher Inhalt) in einem Ordner ab, nie über eine vorhandene."""
+    if desktop.active:
         raise HTTPException(404, "nicht_gefunden")
     if scanner.classify(name)[0] == "other":
         raise HTTPException(415, "dateityp")
-    target = Path(lib["path"]) / name
+    target = disk(entry(eid, True)) / name
     if target.exists():
         raise HTTPException(409, "datei_schon_da")
     try:
