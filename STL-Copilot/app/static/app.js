@@ -678,8 +678,8 @@ async function libsTab() {
       const nm = h('input', { value: r.name, required: true, maxLength: 80 }), ex = h('textarea', { rows: 3 }); ex.value = r.excludes;
       return h('details', { class: 'item lib' }, h('summary', null, h('strong', null, r.name), h('p', { class: 'muted' }, h('code', null, r.path), ` · ${r.status === 'fehlt' ? t('missing') : `${t('nfiles', r.files || 0)}, ${bytes(r.size || 0)}`} · ${r.writable ? t('writable') : t('readonly')} · ${r.scanned ? t('scanned', dateTime(r.scanned)) : t('not_scanned')}`)),
         form([field(t('lib_name'), nm), field(t('excludes'), ex)], t('save'), async () => { await api('/libraries/' + r.id, { method: 'PATCH', body: { name: nm.value.trim(), excludes: ex.value } }); toast(t('saved')); after(); }),
-        h('button', { type: 'button', class: 'btn small danger', onclick: guard(async () => { if (confirm(t('del_lib_q', r.name))) { await api('/libraries/' + r.id, { method: 'DELETE' }); after(); } }) }, t('remove')),
-        !desktop && h('button', { type: 'button', class: 'btn small danger', onclick: () => deleteLibrary(r.id, r.name, r.files, after) }, icon('trash'), t('del_lib')));
+        h('div', { class: 'head-tools' }, h('button', { type: 'button', class: 'btn small danger', onclick: guard(async () => { if (confirm(t('del_lib_q', r.name))) { await api('/libraries/' + r.id, { method: 'DELETE' }); after(); } }) }, t('remove')),
+        !desktop && h('button', { type: 'button', class: 'btn small danger', onclick: () => deleteLibrary(r.id, r.name, r.files, after) }, icon('trash'), t('del_lib'))));
     })));
   };
   const after = () => { load(); setTimeout(() => watchScan(true), 400); };
