@@ -31,7 +31,7 @@ const ICONS = { mail: 'M3.5 6h17v12h-17zM3.5 7l8.5 6.5L20.5 7', check: 'M5 12.5l
   archive: 'M4 4h16v5H4zM5.5 9v11h13V9M10 13h4', cad: 'M4 20L15 9M12 6l6 6M14 4l6 6M4 20h6', other: 'M6 3h8l4 4v14H6zM14 3v4h4',
   clock: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 8v4.500l3 1.800',
   star: 'M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9l-5.2 2.8 1-5.9L3.500 9.700l5.900-.8z', search: 'M10.500 4a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM15.500 15.500L20 20',
-  upload: 'M12 15V4M7.500 8.500L12 4l4.500 4.500M5 19.500h14', download: 'M12 4v11M7.500 10.500L12 15l4.500-4.500M5 19.500h14', close: 'M6 6l12 12M18 6L6 18', left: 'M14.500 5.500L8 12l6.500 6.500', right: 'M9.500 5.500L16 12l-6.500 6.500', down: 'M6 9.500l6 6 6-6',
+  trash: 'M4 7h16M9 7V4h6v3M6.500 7l1 13h9l1-13M10 11v5M14 11v5', upload: 'M12 15V4M7.500 8.500L12 4l4.500 4.500M5 19.500h14', download: 'M12 4v11M7.500 10.500L12 15l4.500-4.500M5 19.500h14', close: 'M6 6l12 12M18 6L6 18', left: 'M14.500 5.500L8 12l6.500 6.500', right: 'M9.500 5.500L16 12l-6.500 6.500', down: 'M6 9.500l6 6 6-6',
   menu: 'M4 7h16M4 12h16M4 17h16', tree: 'M5 5h6M5 5v13h6M5 11.500h6M14 5h5M14 11.500h5M14 18h5', edit: 'M4 20l1-4.500L16 4.500l3.500 3.500L8.500 19z', refresh: 'M19 12a7 7 0 1 1-2-5l2 2M19 4v5h-5', heart: 'M12 20S4 15 4 9.300A4.300 4.300 0 0 1 12 7a4.300 4.300 0 0 1 8 2.300C20 15 12 20 12 20z',
   kacheln: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z', liste: 'M4 6h16M4 10h16M4 14h16M4 18h16', details: 'M4 5h5v5H4zM4 14h5v5H4zM12 6h8M12 9h5M12 15h8M12 18h5',
   print: 'M4 8l8-4 8 4-8 4zM4 12l8 4 8-4M4 16l8 4 8-4', home: 'M4 11l8-7 8 7v9h-5v-6H9v6H4z',
@@ -173,7 +173,7 @@ function shell() {
     h('a', { class: 'brand', href: '#/' }, h('img', { src: 'logo-klein.svg', alt: '', width: 32, height: 32 }), h('span', { class: 'wide' }, 'STL-Copilot')),
     h('div', { class: 'search' }, icon('search'), q),
     h('a', { class: 'btn ghost wide', href: '#/spenden' }, icon('heart'), t('support')),
-    canUpload() && iconBtn('upload', t('upload'), () => { const pick = h('input', { type: 'file', multiple: true, onchange: () => guard(uploadDialog)([...pick.files]) }); pick.click(); }),
+    canManage() && iconBtn('upload', t('upload'), () => { const pick = h('input', { type: 'file', multiple: true, onchange: () => guard(uploadDialog)([...pick.files]) }); pick.click(); }),
     me.can_write && iconBtn('refresh', t('scan'), guard(async () => { await api('/scan', { method: 'POST' }); setTimeout(() => watchScan(true), 300); })),
     h('div', { class: 'menu' }, menuBtn, pop)),
   h('div', { class: 'body' }, side, h('div', { class: 'shade', onclick: () => document.body.classList.remove('side-open') }), h('div', { class: 'content' }, scanLine, kpis, main)));
@@ -181,7 +181,7 @@ function shell() {
 }
 
 // ------------------------------------------------------------ Hochladen: Dateien ins Fenster ziehen, in einen Ordner oder als neue Bibliothek
-const canUpload = () => me?.role === 'admin' && !desktop;
+const canManage = () => me?.role === 'admin' && !desktop;
 async function uploadDialog(files) {
   if (!files.length) return;
   const libs = await api('/folders'), open = +location.hash.match(/^#\/o\/(\d+)/)?.[1] || (/^#?\/?$/.test(location.hash) && libs.length === 1 && libs[0].id);
@@ -215,7 +215,7 @@ async function uploadDialog(files) {
       h('ul', { class: 'muted small' }, files.map(f => h('li', null, `${f.name} (${bytes(f.size)})`))), state, err, h('div', { class: 'welcome-foot' }, cancel, ok)));
   document.body.append(dlg); dlg.showModal(); if (to.value) ok.focus(); else name.select();
 }
-const dropping = e => canUpload() && !document.querySelector('dialog[open]') && e.dataTransfer?.types.includes('Files');
+const dropping = e => canManage() && !document.querySelector('dialog[open]') && e.dataTransfer?.types.includes('Files');
 addEventListener('dragover', e => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); if (dropping(e)) document.body.dataset.drop = t('upload_drop'); });
 addEventListener('dragleave', e => { if (!e.relatedTarget) delete document.body.dataset.drop; });
 addEventListener('drop', e => {
@@ -293,6 +293,12 @@ const openSlicer = guard(async (e, which) => {
   toast(t('slicer_sent', SLICERS[which]), { action: h('a', { href: '#/hilfe', onclick: () => closeViewer() }, t('slicer_help')) });
 });
 const downloadUrl = e => `/api/v1/${e.is_dir ? 'folders' : 'files'}/${e.id}/download`;
+const deleteBtn = (e, small) => !e.is_dir && canManage() && h('button', { type: 'button', class: small ? 'icon-btn' : 'btn danger', title: t('del_file'), 'aria-label': `${t('del_file')}: ${e.name}`, onclick: guard(async ev => {
+  ev.stopPropagation(); if (!confirm(t('del_file_q', e.name))) return;
+  await api('/files/' + e.id, { method: 'DELETE' }); toast(t('deleted', e.name));
+  if (viewer) { closeViewer(true); history.replaceState(null, '', location.hash || '#/'); }
+  route(); loadTree(); loadStats();
+}) }, icon('trash'), !small && t('del_file'));
 const downloadLink = (e, small) => h('a', { class: small ? 'icon-btn' : 'btn', href: downloadUrl(e), download: '', title: e.is_dir ? t('download_zip') : t('download'), 'aria-label': e.is_dir ? t('download_zip') : t('download'), onclick: ev => ev.stopPropagation() }, icon('download'), !small && (e.is_dir ? t('download_zip') : t('download')));
 const quickSlice = e => { const [s] = slicersFor(e); return s && iconBtn('print', t('open_in', SLICERS[s]), ev => { ev.preventDefault(); ev.stopPropagation(); openSlicer(e, s); }); };
 
@@ -434,13 +440,13 @@ function entryList(rows, showPath) {
   if (v === 'kacheln') return h('div', { class: 'grid' }, rows.map(e => h('article', { class: 'card' + (e.is_dir ? ' dir' : '') },
     link(e, 'card-link', thumbArea(e), h('div', { class: 'card-text' }, h('h3', { title: e.name }, e.name), where(e) && h('p', { class: 'where' }, where(e)), e.is_dir && e.teaser && h('p', { class: 'teaser' }, e.teaser),
       h('p', { class: 'facts' }, h('span', { class: 'tag' }, typeName(e)), e.status === 'fehlt' ? h('span', { class: 'bad' }, t('missing')) : facts(e), pub(e)), printLine(e))),
-    h('div', { class: 'card-tools' }, starBtn(e), quickSlice(e), downloadLink(e, true)))));
+    h('div', { class: 'card-tools' }, starBtn(e), quickSlice(e), downloadLink(e, true), deleteBtn(e, true)))));
   if (v === 'details') return h('div', { class: 'rows' }, rows.map(e => h('article', { class: 'row' }, link(e, 'row-link', thumbArea(e, 'stage mini'),
     h('div', { class: 'row-text' }, h('h3', null, e.name), where(e) && h('p', { class: 'where' }, where(e)), e.teaser && h('p', { class: 'teaser' }, e.teaser),
       h('p', { class: 'facts' }, h('span', { class: 'tag' }, typeName(e)), e.is_dir ? [h('span', null, t('nmodels', e.models)), h('span', null, t('nfiles', e.files))] : '', h('span', null, bytes(e.size)), h('span', null, date(e.mtime)), pub(e), h('span', { class: 'dims' })), printLine(e))),
-  h('div', { class: 'row-tools' }, starBtn(e), quickSlice(e), downloadLink(e, true)))));
+  h('div', { class: 'row-tools' }, starBtn(e), quickSlice(e), downloadLink(e, true), deleteBtn(e, true)))));
   return h('div', { class: 'table-wrap' }, h('table', { class: 'list' }, h('thead', null, h('tr', null, h('th', null, t('name')), h('th', null, t('type')), h('th', { class: 'num' }, t('size')), h('th', { class: 'num' }, t('changed')), h('th', null))),
-    h('tbody', null, rows.map(e => h('tr', null, h('td', null, link(e, 'name', fileIcon(e), h('span', null, e.name, where(e) && h('small', null, where(e)), printLine(e)))), h('td', null, typeName(e), pub(e) && [' ', pub(e)]), h('td', { class: 'num' }, bytes(e.size)), h('td', { class: 'num' }, date(e.mtime)), h('td', { class: 'tools' }, starBtn(e), quickSlice(e), downloadLink(e, true)))))));
+    h('tbody', null, rows.map(e => h('tr', null, h('td', null, link(e, 'name', fileIcon(e), h('span', null, e.name, where(e) && h('small', null, where(e)), printLine(e)))), h('td', null, typeName(e), pub(e) && [' ', pub(e)]), h('td', { class: 'num' }, bytes(e.size)), h('td', { class: 'num' }, date(e.mtime)), h('td', { class: 'tools' }, starBtn(e), quickSlice(e), downloadLink(e, true), deleteBtn(e, true)))))));
 }
 function viewBar(redraw, reload) {
   const views = h('div', { class: 'segment', role: 'group', 'aria-label': t('view') }, ['kacheln', 'details', 'liste'].map(v => h('button', { type: 'button', title: t('v_' + v), 'aria-label': t('v_' + v), 'aria-pressed': String(prefs.view === v), onclick: ev => {
@@ -574,7 +580,7 @@ function showFile() {
   v.dlg.setAttribute('aria-label', e.name);
   v.dlg.replaceChildren(h('div', { class: 'pane-wrap' }, pane, tools, v.index > 0 && iconBtn('left', t('prev'), () => step(-1), 'nav-prev'), v.index < v.files.length - 1 && iconBtn('right', t('next'), () => step(1), 'nav-next')),
     h('aside', { class: 'about' }, h('div', { class: 'about-top' }, starBtn(e), iconBtn('close', t('close'), () => closeViewer())), h('h2', null, e.name),
-      h('div', { class: 'actions' }, slicersFor(e).map((s, i) => h('button', { type: 'button', class: 'btn' + (i ? '' : ' primary'), onclick: () => openSlicer(e, s) }, !i && icon('print'), t('open_in', SLICERS[s]))), downloadLink(e), onPhone && (e.kind === 'mesh' || e.kind === 'gcode') && h('p', { class: 'muted small' }, t('phone_hint')), h('a', { class: 'btn ghost', href: '#/o/' + e.parent, onclick: ev => { ev.preventDefault(); const to = '#/o/' + e.parent; closeViewer(true); history.replaceState(null, '', to); route(); } }, icon('folder'), t('open_folder'))), print, info, origin));
+      h('div', { class: 'actions' }, slicersFor(e).map((s, i) => h('button', { type: 'button', class: 'btn' + (i ? '' : ' primary'), onclick: () => openSlicer(e, s) }, !i && icon('print'), t('open_in', SLICERS[s]))), downloadLink(e), onPhone && (e.kind === 'mesh' || e.kind === 'gcode') && h('p', { class: 'muted small' }, t('phone_hint')), h('a', { class: 'btn ghost', href: '#/o/' + e.parent, onclick: ev => { ev.preventDefault(); const to = '#/o/' + e.parent; closeViewer(true); history.replaceState(null, '', to); route(); } }, icon('folder'), t('open_folder')), deleteBtn(e)), print, info, origin));
   const alive = () => viewer === v && v.files[v.index] === e;
   if (/\.(3mf|gcode|gco|g)$/.test(e.ext)) printPanel(e, print, alive);
   originPanel(e, origin, alive);
