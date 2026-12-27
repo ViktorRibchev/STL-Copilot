@@ -87,7 +87,7 @@ def current(request: Request):
         user = db.one("SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.hash=? AND s.expires>? "
                       "AND u.active=1", sha(request.cookies[COOKIE]), now)
         if user:
-            user["via"], user["scope"] = "session", "schreiben"
+            user["via"], user["scope"] = "session", "verwalten"
             # Schutz gegen fremde Webseiten: ändernde Aufrufe brauchen einen eigenen Header
             if request.method not in ("GET", "HEAD") and request.headers.get("x-stl-copilot") != "1":
                 raise HTTPException(403, "header_fehlt")
@@ -98,7 +98,20 @@ def current(request: Request):
             "/api/v1/me", "/api/v1/me/password", "/api/v1/logout"):
         raise HTTPException(403, "passwort_aendern")
     user["prefs"] = json.loads(user["prefs"])
-    user["can_write"] = user["role"] in ("bearbeiter", "admin") and user["scope"] == "schreiben"
+    user["can_write"] = user["role"] in ("bearbeiter", "admin") and user["scope"] in ("schreiben", "verwalten")
+    return user
+
+
+def organizer(request: Request):
+    """Hochladen, Ordner anlegen, verschieben: Administrator im Browser oder mit einem Token, der das ausdrücklich darf."""
+    return may_organize(current(request))
+
+
+def may_organize(user):
+    if user["role"] != "admin":
+        raise HTTPException(403, "nur_admin")
+    if user["scope"] != "verwalten":
+        raise HTTPException(403, "token_darf_nicht")
     return user
 
 

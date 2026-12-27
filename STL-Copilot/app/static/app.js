@@ -31,7 +31,7 @@ const ICONS = { mail: 'M3.5 6h17v12h-17zM3.5 7l8.5 6.5L20.5 7', check: 'M5 12.5l
   archive: 'M4 4h16v5H4zM5.5 9v11h13V9M10 13h4', cad: 'M4 20L15 9M12 6l6 6M14 4l6 6M4 20h6', other: 'M6 3h8l4 4v14H6zM14 3v4h4',
   clock: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 8v4.500l3 1.800',
   star: 'M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9l-5.2 2.8 1-5.9L3.500 9.700l5.900-.8z', search: 'M10.500 4a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM15.500 15.500L20 20',
-  trash: 'M4 7h16M9 7V4h6v3M6.500 7l1 13h9l1-13M10 11v5M14 11v5', upload: 'M12 15V4M7.500 8.500L12 4l4.500 4.500M5 19.500h14', download: 'M12 4v11M7.500 10.500L12 15l4.500-4.500M5 19.500h14', close: 'M6 6l12 12M18 6L6 18', left: 'M14.500 5.500L8 12l6.500 6.500', right: 'M9.500 5.500L16 12l-6.500 6.500', down: 'M6 9.500l6 6 6-6',
+  move: 'M3 18.500V5.500h6l2 2.500h10v10.500zM8.500 13.500h7M13 11l2.500 2.500L13 16', trash: 'M4 7h16M9 7V4h6v3M6.500 7l1 13h9l1-13M10 11v5M14 11v5', upload: 'M12 15V4M7.500 8.500L12 4l4.500 4.500M5 19.500h14', download: 'M12 4v11M7.500 10.500L12 15l4.500-4.500M5 19.500h14', close: 'M6 6l12 12M18 6L6 18', left: 'M14.500 5.500L8 12l6.500 6.500', right: 'M9.500 5.500L16 12l-6.500 6.500', down: 'M6 9.500l6 6 6-6',
   menu: 'M4 7h16M4 12h16M4 17h16', tree: 'M5 5h6M5 5v13h6M5 11.500h6M14 5h5M14 11.500h5M14 18h5', edit: 'M4 20l1-4.500L16 4.500l3.500 3.500L8.500 19z', refresh: 'M19 12a7 7 0 1 1-2-5l2 2M19 4v5h-5', heart: 'M12 20S4 15 4 9.300A4.300 4.300 0 0 1 12 7a4.300 4.300 0 0 1 8 2.300C20 15 12 20 12 20z',
   kacheln: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z', liste: 'M4 6h16M4 10h16M4 14h16M4 18h16', details: 'M4 5h5v5H4zM4 14h5v5H4zM12 6h8M12 9h5M12 15h8M12 18h5',
   print: 'M4 8l8-4 8 4-8 4zM4 12l8 4 8-4M4 16l8 4 8-4', home: 'M4 11l8-7 8 7v9h-5v-6H9v6H4z',
@@ -299,6 +299,37 @@ const deleteBtn = (e, small) => !e.is_dir && canManage() && h('button', { type: 
   if (viewer) { closeViewer(true); history.replaceState(null, '', location.hash || '#/'); }
   route(); loadTree(); loadStats();
 }) }, icon('trash'), !small && t('del_file'));
+// Datei, Ordner oder Bibliothek in einen anderen Ordner verschieben, auf Wunsch in einen neuen
+const moveBtn = (e, small) => canManage() && h('button', { type: 'button', class: small ? 'icon-btn' : 'btn', title: t('move'), 'aria-label': `${t('move')}: ${e.name}`, onclick: guard(async ev => { ev.stopPropagation(); await moveDialog(e); }) }, icon('move'), !small && t('move'));
+async function moveDialog(e) {
+  const libs = await api('/folders'), dirs = []; let page = 1, r;
+  do { r = await api(`/entries?kind=dir&per_page=200&page=${page++}`); dirs.push(...r.entries); } while (dirs.length < r.total && r.entries.length);
+  const inside = d => d.lib === e.lib && (!e.rel || d.rel === e.rel || d.rel.startsWith(e.rel + '/'));
+  const names = Object.fromEntries(libs.map(l => [l.lib, l.name]));
+  const targets = [...libs, ...dirs].filter(d => d.id !== e.parent && !(e.is_dir && inside(d))).map(d => [d.id, [names[d.lib], ...(d.rel ? d.rel.split('/') : [])].join(' / ')]).sort((a, b) => a[1].localeCompare(b[1], getLang(), { numeric: true }));
+  // auch der jetzige Ordner ist ein Ziel, aber nur zusammen mit einem neuen Unterordner
+  const here = [...libs, ...dirs].find(d => d.id === e.parent);
+  const to = h('select', { onchange: () => sync() }, h('option', { value: '', disabled: true, selected: true }, t('move_pick')), h('option', { value: 'lib' }, t('upload_new')), here && h('option', { value: String(here.id) }, t('move_here', here.name)), targets.map(([id, label]) => h('option', { value: String(id) }, label)));
+  const name = h('input', { maxLength: 80 }), label = h('span', null), err = h('p', { class: 'form-error', role: 'alert' });
+  const ok = h('button', { class: 'btn primary' }, icon('move'), t('move_go')), cancel = h('button', { type: 'button', class: 'btn', onclick: () => dlg.close() }, t('cancel'));
+  const sync = () => { name.required = to.value === 'lib' || +to.value === e.parent; label.textContent = to.value === 'lib' ? t('lib_name') : t(name.required ? 'move_sub' : 'move_sub_opt'); ok.disabled = !to.value; };
+  sync();
+  const send = async () => {
+    const title = name.value.trim(); let folder = +to.value, lib;
+    try {
+      if (to.value === 'lib') { lib = await api('/libraries/new', { method: 'POST', body: { name: title } }); folder = lib.folder; }
+      else if (title) folder = (await api(`/folders/${folder}/folders`, { method: 'POST', body: { name: title } })).id;
+    } catch (x) { throw x.status === 422 ? new Error(errText('dateiname')) : x; }
+    try { await api(`/entries/${e.id}/move`, { method: 'POST', body: { folder } }); } catch (x) { if (lib) await api('/libraries/' + lib.id, { method: 'DELETE' }); throw x; }
+    dlg.close(); toast(t('moved', e.name), { action: h('a', { href: '#/o/' + folder }, t('move_show')) });
+    if (viewer) { closeViewer(true); history.replaceState(null, '', location.hash || '#/'); }
+    route(); setTimeout(() => watchScan(true), 300);
+  };
+  const dlg = h('dialog', { class: 'welcome upload', 'aria-labelledby': 'move-h', onclose: () => dlg.remove() },
+    h('form', { onsubmit: async ev => { ev.preventDefault(); err.textContent = ''; ok.disabled = true; try { await send(); } catch (x) { err.textContent = x.message; } ok.disabled = false; } },
+      h('h2', { id: 'move-h' }, t('move_h', e.name)), field(t('move_to'), to), h('label', { class: 'field' }, label, name), err, h('div', { class: 'welcome-foot' }, cancel, ok)));
+  document.body.append(dlg); dlg.showModal(); to.focus();
+}
 const deleteLibrary = guard(async (id, name, files, after) => {
   const typed = prompt(t('del_lib_files_q', name, nf(files || 0))); if (typed === null) return;
   if (typed.trim() !== name.trim()) throw new Error(errText('name_falsch'));
@@ -445,13 +476,13 @@ function entryList(rows, showPath) {
   if (v === 'kacheln') return h('div', { class: 'grid' }, rows.map(e => h('article', { class: 'card' + (e.is_dir ? ' dir' : '') },
     link(e, 'card-link', thumbArea(e), h('div', { class: 'card-text' }, h('h3', { title: e.name }, e.name), where(e) && h('p', { class: 'where' }, where(e)), e.is_dir && e.teaser && h('p', { class: 'teaser' }, e.teaser),
       h('p', { class: 'facts' }, h('span', { class: 'tag' }, typeName(e)), e.status === 'fehlt' ? h('span', { class: 'bad' }, t('missing')) : facts(e), pub(e)), printLine(e))),
-    h('div', { class: 'card-tools' }, starBtn(e), quickSlice(e), downloadLink(e, true), deleteBtn(e, true)))));
+    h('div', { class: 'card-tools' }, starBtn(e), quickSlice(e), downloadLink(e, true), moveBtn(e, true), deleteBtn(e, true)))));
   if (v === 'details') return h('div', { class: 'rows' }, rows.map(e => h('article', { class: 'row' }, link(e, 'row-link', thumbArea(e, 'stage mini'),
     h('div', { class: 'row-text' }, h('h3', null, e.name), where(e) && h('p', { class: 'where' }, where(e)), e.teaser && h('p', { class: 'teaser' }, e.teaser),
       h('p', { class: 'facts' }, h('span', { class: 'tag' }, typeName(e)), e.is_dir ? [h('span', null, t('nmodels', e.models)), h('span', null, t('nfiles', e.files))] : '', h('span', null, bytes(e.size)), h('span', null, date(e.mtime)), pub(e), h('span', { class: 'dims' })), printLine(e))),
-  h('div', { class: 'row-tools' }, starBtn(e), quickSlice(e), downloadLink(e, true), deleteBtn(e, true)))));
+  h('div', { class: 'row-tools' }, starBtn(e), quickSlice(e), downloadLink(e, true), moveBtn(e, true), deleteBtn(e, true)))));
   return h('div', { class: 'table-wrap' }, h('table', { class: 'list' }, h('thead', null, h('tr', null, h('th', null, t('name')), h('th', null, t('type')), h('th', { class: 'num' }, t('size')), h('th', { class: 'num' }, t('changed')), h('th', null))),
-    h('tbody', null, rows.map(e => h('tr', null, h('td', null, link(e, 'name', fileIcon(e), h('span', null, e.name, where(e) && h('small', null, where(e)), printLine(e)))), h('td', null, typeName(e), pub(e) && [' ', pub(e)]), h('td', { class: 'num' }, bytes(e.size)), h('td', { class: 'num' }, date(e.mtime)), h('td', { class: 'tools' }, starBtn(e), quickSlice(e), downloadLink(e, true), deleteBtn(e, true)))))));
+    h('tbody', null, rows.map(e => h('tr', null, h('td', null, link(e, 'name', fileIcon(e), h('span', null, e.name, where(e) && h('small', null, where(e)), printLine(e)))), h('td', null, typeName(e), pub(e) && [' ', pub(e)]), h('td', { class: 'num' }, bytes(e.size)), h('td', { class: 'num' }, date(e.mtime)), h('td', { class: 'tools' }, starBtn(e), quickSlice(e), downloadLink(e, true), moveBtn(e, true), deleteBtn(e, true)))))));
 }
 function viewBar(redraw, reload) {
   const views = h('div', { class: 'segment', role: 'group', 'aria-label': t('view') }, ['kacheln', 'details', 'liste'].map(v => h('button', { type: 'button', title: t('v_' + v), 'aria-label': t('v_' + v), 'aria-pressed': String(prefs.view === v), onclick: ev => {
@@ -515,7 +546,7 @@ async function folderPage(id) {
   const f = data.folder, trail = data.crumbs.slice(0, -1);
   return h('div', null,
     h('nav', { class: 'crumbs', 'aria-label': t('path') }, h('a', { href: '#/' }, t('overview')), trail.map(c => [h('span', null, '/'), h('a', { href: '#/o/' + c.id }, c.name)])),
-    h('div', { class: 'head' }, h('div', { class: 'title' }, h('h1', null, f.name), starBtn(f), !f.rel && canManage() && iconBtn('trash', t('del_lib'), () => deleteLibrary(f.lib, f.name, f.files, () => { if (/^#?\/?$/.test(location.hash)) route(); else go('#/'); }))), h('div', { class: 'head-tools' }, f.files ? downloadLink(f) : '', viewBar(draw, guard(async () => { data = await api(`/folders/${id}?sort=${prefs.sort}`); draw(); })))),
+    h('div', { class: 'head' }, h('div', { class: 'title' }, h('h1', null, f.name), starBtn(f), moveBtn(f, true), !f.rel && canManage() && iconBtn('trash', t('del_lib'), () => deleteLibrary(f.lib, f.name, f.files, () => { if (/^#?\/?$/.test(location.hash)) route(); else go('#/'); }))), h('div', { class: 'head-tools' }, f.files ? downloadLink(f) : '', viewBar(draw, guard(async () => { data = await api(`/folders/${id}?sort=${prefs.sort}`); draw(); })))),
     h('div', { class: 'folder' }, descriptionBox(f, data.description, data.entries), modelLine(f, data), originLine(f, data.origin), box));
 }
 function descriptionBox(folder, d, entries) {
@@ -585,7 +616,7 @@ function showFile() {
   v.dlg.setAttribute('aria-label', e.name);
   v.dlg.replaceChildren(h('div', { class: 'pane-wrap' }, pane, tools, v.index > 0 && iconBtn('left', t('prev'), () => step(-1), 'nav-prev'), v.index < v.files.length - 1 && iconBtn('right', t('next'), () => step(1), 'nav-next')),
     h('aside', { class: 'about' }, h('div', { class: 'about-top' }, starBtn(e), iconBtn('close', t('close'), () => closeViewer())), h('h2', null, e.name),
-      h('div', { class: 'actions' }, slicersFor(e).map((s, i) => h('button', { type: 'button', class: 'btn' + (i ? '' : ' primary'), onclick: () => openSlicer(e, s) }, !i && icon('print'), t('open_in', SLICERS[s]))), downloadLink(e), onPhone && (e.kind === 'mesh' || e.kind === 'gcode') && h('p', { class: 'muted small' }, t('phone_hint')), h('a', { class: 'btn ghost', href: '#/o/' + e.parent, onclick: ev => { ev.preventDefault(); const to = '#/o/' + e.parent; closeViewer(true); history.replaceState(null, '', to); route(); } }, icon('folder'), t('open_folder')), deleteBtn(e)), print, info, origin));
+      h('div', { class: 'actions' }, slicersFor(e).map((s, i) => h('button', { type: 'button', class: 'btn' + (i ? '' : ' primary'), onclick: () => openSlicer(e, s) }, !i && icon('print'), t('open_in', SLICERS[s]))), downloadLink(e), onPhone && (e.kind === 'mesh' || e.kind === 'gcode') && h('p', { class: 'muted small' }, t('phone_hint')), h('a', { class: 'btn ghost', href: '#/o/' + e.parent, onclick: ev => { ev.preventDefault(); const to = '#/o/' + e.parent; closeViewer(true); history.replaceState(null, '', to); route(); } }, icon('folder'), t('open_folder')), moveBtn(e), deleteBtn(e)), print, info, origin));
   const alive = () => viewer === v && v.files[v.index] === e;
   if (/\.(3mf|gcode|gco|g)$/.test(e.ext)) printPanel(e, print, alive);
   originPanel(e, origin, alive);
@@ -659,7 +690,7 @@ function accountTab() {
 async function copy(text) { try { await navigator.clipboard.writeText(text); } catch { const x = h('textarea', null); x.value = text; document.body.append(x); x.select(); document.execCommand('copy'); x.remove(); } toast(t('copied')); }
 async function apiTab() {
   const box = h('div', null), fresh = h('div', null), name = h('input', { required: true, maxLength: 60, placeholder: t('token_name') });
-  const scope = select([['lesen', t('lesen')], ...(me.role === 'leser' ? [] : [['schreiben', t('schreiben')]])], 'lesen', () => {}, t('scope')), days = select([['', t('forever')], ...['30', '90', '365'].map(n => [n, t('days', n)])], '', () => {}, t('expires'));
+  const scope = select([['lesen', t('lesen')], ...(me.role === 'leser' ? [] : [['schreiben', t('schreiben')]]), ...(canManage() ? [['verwalten', t('verwalten')]] : [])], 'lesen', () => {}, t('scope')), days = select([['', t('forever')], ...['30', '90', '365'].map(n => [n, t('days', n)])], '', () => {}, t('expires'));
   const load = async () => {
     const rows = await api('/tokens');
     box.replaceChildren(rows.length ? h('div', { class: 'items' }, rows.map(r => h('div', { class: 'item' }, h('div', null, h('strong', null, r.name), h('p', { class: 'muted' }, h('code', null, r.hint), ` · ${t(r.scope)} · ${r.expires ? t('until', date(r.expires)) : t('forever')} · ${t('last_used')}: ${r.last_used ? dateTime(r.last_used) : t('never')}`)), h('button', { type: 'button', class: 'btn small danger', onclick: guard(async () => { if (confirm(t('revoke_q', r.name))) { await api('/tokens/' + r.id, { method: 'DELETE' }); load(); } }) }, t('revoke'))))) : h('p', { class: 'muted' }, t('no_tokens')));

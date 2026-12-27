@@ -751,3 +751,77 @@ def test_delete_in_nested_libraries(env):
     assert c.delete(f"/api/v1/libraries/{lid}?files=true", headers=H).status_code == 200
     assert not stl_dir.exists() and not find(c, q="neu.stl") and "STL" not in [x["name"] for x in find(c)]
     assert find(c, q="halter")
+
+
+def test_move_and_folders(env, monkeypatch):
+    c, root, halter = env
+    post = lambda url, **j: c.post("/api/v1" + url, json=j, headers=H)  # noqa: E731
+    libs = {r["name"]: r["id"] for r in c.get("/api/v1/folders").json()}
+    new = post(f"/folders/{libs['Leer']}/folders", name="Teile 1").json()["id"]
+    assert (root / "Leer" / "Teile 1").is_dir() and post(f"/folders/{libs['Leer']}/folders", name="Teile 1").json()["id"] == new
+    for bad in ("..", "a/b", ".x"):
+        assert post(f"/folders/{new}/folders", name=bad).status_code == 422
+    assert post(f"/folders/{new}/folders", name="@eaDir").json()["detail"] == "ordner_ausgeschlossen"
+
+    # Datei in eine andere Bibliothek: Nummer, Favorit und Angaben ziehen mit
+    f = find(c, q="teil 2.stl")[0]
+    c.put(f"/api/v1/favorites/{f['id']}", headers=H)
+    c.put(f"/api/v1/files/{f['id']}/origin", json={"author": "Ivo", "license": "", "source": ""}, headers=H)
+    assert c.post(f"/api/v1/entries/{f['id']}/move", json={"folder": new}).status_code == 403  # ohne Header
+    assert post(f"/entries/{f['id']}/move", folder=new).status_code == 200
+    assert (root / "Leer" / "Teile 1" / "Teil 2.stl").is_file() and not (halter / "STL" / "Teil 2.stl").exists()
+    assert post(f"/entries/{f['id']}/move", folder=new).json()["detail"] == "name_schon_da"
+    scanner.scan_all()
+    hit = find(c, q="teile teil 2.stl", favorites=True)
+    assert [(x["id"], x["rel"], x["parent"]) for x in hit] == [(f["id"], "Teile 1/Teil 2.stl", new)]
+    assert c.get(f"/api/v1/files/{f['id']}/origin").json()["author"] == "Ivo"
+    (halter / "STL" / "Teil 2.stl").write_bytes(b"anderes")
+    c.get(f"/api/v1/folders/{f['parent']}")
+    twin = next(x for x in find(c, q="teil 2.stl") if x["id"] != f["id"])
+    assert post(f"/entries/{twin['id']}/move", folder=new).status_code == 409
+    assert (halter / "STL" / "Teil 2.stl").read_bytes() == b"anderes"
+
+    # Ordner samt Inhalt, über Laufwerksgrenzen; nie in sich selbst
+    h = find(c, projects=True, q="schraubendreher")[0]
+    assert post(f"/entries/{h['id']}/move", folder=f["parent"]).json()["detail"] == "ziel_im_ordner"
+    real = os.rename
+
+    def exdev(a, b, **kw):
+        raise OSError(main.errno.EXDEV, "anderes Laufwerk")
+    monkeypatch.setattr(main.os, "rename", exdev)
+    copy = main.shutil.copytree
+
+    def full(a, b, *args, **kw):
+        Path(b).mkdir()
+        raise OSError("voll")
+    monkeypatch.setattr(main.shutil, "copytree", full)
+    assert post(f"/entries/{h['id']}/move", folder=new).status_code == 403
+    assert (halter / "STL" / "Teil 10.stl").exists() and not (root / "Leer" / "Teile 1" / halter.name).exists()
+    monkeypatch.setattr(main.shutil, "copytree", copy)
+    assert post(f"/entries/{h['id']}/move", folder=new).status_code == 200
+    monkeypatch.setattr(main.os, "rename", real)
+    assert not halter.exists() and (root / "Leer" / "Teile 1" / halter.name / "STL" / "Teil 10.stl").is_file()
+    scanner.scan_all()
+    assert [x["id"] for x in find(c, q="schraubendreher")] == [h["id"]]
+    assert find(c, q="teil 10")[0]["rel"] == f"Teile 1/{halter.name}/STL/Teil 10.stl"
+
+    # ganze Bibliothek wird zum Ordner; was eine Bibliothek enthält, bleibt
+    (root / "Werkstatt" / "lose.stl").write_bytes(stl(cube()))
+    scanner.scan_all()
+    lose = find(c, q="lose")[0]["id"]
+    inner = post("/libraries", name="Innen", path=str(root / "Leer" / "Teile 1")).json()["id"]
+    assert post(f"/entries/{new}/move", folder=libs["Werkstatt"]).json()["detail"] == "nicht_verschiebbar"
+    c.delete(f"/api/v1/libraries/{inner}", headers=H)
+    assert post(f"/entries/{libs['Werkstatt']}/move", folder=libs["Leer"]).status_code == 200
+    assert (root / "Leer" / "Werkstatt" / "lose.stl").is_file() and not (root / "Werkstatt").exists()
+    scanner.scan_all()
+    assert [r["name"] for r in c.get("/api/v1/folders").json()] == ["Leer"] == [r["name"] for r in c.get("/api/v1/libraries").json()]
+    assert [(x["id"], x["rel"]) for x in find(c, q="lose")] == [(lose, "Werkstatt/lose.stl")]
+    whole = post("/libraries", name="Alles", path=str(root)).json()["id"]
+    scanner.scan_all()
+    everything = next(r["id"] for r in c.get("/api/v1/folders").json() if r["lib"] == whole)
+    assert post(f"/entries/{everything}/move", folder=new).json()["detail"] == "nicht_verschiebbar"
+    # doppelt eingelesen: nach dem Verschieben kein Rest in der äußeren Bibliothek
+    assert len(find(c, q="lose")) == 2 and post(f"/entries/{lose}/move", folder=new).status_code == 200
+    scanner.scan_all()
+    assert sorted(x["rel"] for x in find(c, q="lose")) == ["Leer/Teile 1/lose.stl", "Teile 1/lose.stl"]
