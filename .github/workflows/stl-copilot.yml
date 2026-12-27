@@ -1,4 +1,4 @@
-# Tests and a trial build only. The image that runs is built on homebox (deploy/build.sh); upstream's version of this
+# Tests only. The image that runs is built on homebox (deploy/build.sh); upstream's version of this
 # file pushes to ghcr.io/ossilampe and makes releases, so keep ours when merging upstream.
 name: CI
 
@@ -27,10 +27,3 @@ jobs:
           cache-dependency-path: STL-Copilot/requirements.txt
       - run: pip install -q -r requirements.txt pytest httpx
       - run: python -m pytest -q tests
-
-  image:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-      - run: sh deploy/build.sh
