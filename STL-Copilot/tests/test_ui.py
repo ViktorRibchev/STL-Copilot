@@ -284,7 +284,7 @@ def test_starred_file_is_on_the_favourites_page(page):
 
 def test_moved_file_is_in_the_target_folder(page, library):
     open_folder(page, "Workshop", "Sorting")
-    entry(page, "move-me.stl").get_by_role("button", name="Move: move-me.stl").click()
+    choose_action(page, "move-me.stl", "Move")
     dialog = page.get_by_role("dialog", name=re.compile("move-me.stl"))
     dialog.get_by_label("Move to").select_option(label="Workshop / Archive")
     dialog.get_by_role("button", name="Move", exact=True).click()
@@ -336,20 +336,39 @@ def scrap_library(page, library):
         page.request.delete(f"/api/v1/libraries/{library_id}?files=true", headers=API_HEADERS)
 
 
+def more_button(page, name):
+    """The button that opens the menu of an entry, on a tile, a row or in the title of the folder."""
+    return page.get_by_role("button", name=f"More actions: {name}", exact=True)
+
+
+def open_menu(page):
+    """The menu is a popover without a role, hence the class."""
+    return page.locator(".action-menu:popover-open")
+
+
+def menu_entry(page, action):
+    return open_menu(page).get_by_role("button", name=action, exact=True)
+
+
+def click_after_guard(button):
+    """Clicks like a person who has read it; an earlier click could be half of a double click."""
+    expect(button).to_be_visible()
+    button.page.wait_for_timeout(DOUBLE_CLICK_GUARD_MS)
+    button.click()
+
+
+def choose_action(page, name, action):
+    more_button(page, name).click()
+    click_after_guard(menu_entry(page, action))
+
+
 def ask_to_delete_file(page, name):
-    entry(page, name).get_by_role("button", name=f"Delete file: {name}").click()
+    choose_action(page, name, "Delete file")
     return confirmation(page, "Delete file?")
 
 
 def delete_button(dialog):
     return dialog.get_by_role("button", name="Delete file", exact=True)
-
-
-def click_red_button(button):
-    """Clicks like a person who has read the question; an earlier click could be half of a double click."""
-    expect(button).to_be_visible()
-    button.page.wait_for_timeout(DOUBLE_CLICK_GUARD_MS)
-    button.click()
 
 
 def theme_colour(page, name):
@@ -383,7 +402,7 @@ def test_confirmed_delete_removes_the_file(page, scrap_library):
     folder = scrap_library("Scrap confirm", "gone.stl")
     open_folder(page, "Scrap confirm")
 
-    click_red_button(delete_button(ask_to_delete_file(page, "gone.stl")))
+    click_after_guard(delete_button(ask_to_delete_file(page, "gone.stl")))
 
     expect(entry(page, "gone.stl")).to_have_count(0)
     assert not (folder / "gone.stl").exists()
@@ -402,7 +421,7 @@ def test_cancelled_delete_keeps_the_file_and_returns_the_focus(page, scrap_libra
         page.keyboard.press("Escape")
 
     expect(page.locator("dialog")).to_have_count(0)
-    expect(entry(page, "keep.stl").get_by_role("button", name="Delete file: keep.stl")).to_be_focused()
+    expect(more_button(page, "keep.stl")).to_be_focused()
     page.reload()
     expect(entry(page, "keep.stl")).to_be_visible()
     assert not deletions
@@ -427,15 +446,19 @@ def centre(element):
     return box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
 
 
-def move_under_the_red_button(page, opener):
-    """Puts the button that asks exactly where the dialog then shows its red button."""
-    opener.click()
+def move_under_the_red_button(page, name):
+    """Puts the menu entry that asks exactly where the dialog then shows its red button."""
+    opener = menu_entry(page, "Delete file")
+    ask_to_delete_file(page, name)
     red = delete_button(confirmation(page, "Delete file?"))
     x, y = centre(red)
     page.keyboard.press("Escape")
     expect(page.locator("dialog")).to_have_count(0)
+    more_button(page, name).click()
+    page.wait_for_timeout(DOUBLE_CLICK_GUARD_MS)
     opener.evaluate("""(element, [x, y]) => Object.assign(element.style, {
         position: 'fixed', zIndex: 1, left: `${x - element.offsetWidth / 2}px`, top: `${y - element.offsetHeight / 2}px`,
+        width: `${element.offsetWidth}px`,
     })""", [x, y])
     assert centre(opener) == pytest.approx((x, y), abs=1)
     return x, y
@@ -446,8 +469,7 @@ def test_the_second_click_of_a_double_click_deletes_nothing(new_page, signed_in_
     folder = scrap_library(f"Scrap double {pointer} {gap_ms}", "keep.stl")
     page = new_page(storage_state=signed_in_state, has_touch=True)
     open_folder(page, f"Scrap double {pointer} {gap_ms}")
-    opener = entry(page, "keep.stl").get_by_role("button", name="Delete file: keep.stl")
-    x, y = move_under_the_red_button(page, opener)
+    x, y = move_under_the_red_button(page, "keep.stl")
     deletions = recorded_deletions(page)
     press = page.mouse.click if pointer == "mouse" else page.touchscreen.tap
     dialog = confirmation(page, "Delete file?")
@@ -477,7 +499,7 @@ def test_the_keyboard_confirms_at_once(page, scrap_library, key):
 
 def ask_to_delete_library(page, name):
     open_folder(page, name)
-    page.get_by_role("main").get_by_role("button", name="Delete library and files").click()
+    choose_action(page, name, "Delete library and files")
     return confirmation(page, "Delete library and files?")
 
 
@@ -548,7 +570,7 @@ def ask_to_delete_renamed_library(page, scrap_library, name, new_name):
     open_folder(page, name)
     rename_library(page, name, new_name)
     page.reload()
-    page.get_by_role("main").get_by_role("button", name="Delete library and files").click()
+    choose_action(page, new_name, "Delete library and files")
     return confirmation(page, "Delete library and files?")
 
 
@@ -586,7 +608,7 @@ def test_refused_file_deletion_shows_the_error_and_keeps_the_file(page, scrap_li
     open_folder(page, "Scrap refused file")
     refuse_deletions(page)
 
-    click_red_button(delete_button(ask_to_delete_file(page, "stays.stl")))
+    click_after_guard(delete_button(ask_to_delete_file(page, "stays.stl")))
 
     expect(page.get_by_text(REFUSED)).to_be_visible()
     expect(entry(page, "stays.stl")).to_be_visible()
@@ -598,7 +620,7 @@ def test_refused_library_deletion_shows_the_error_and_keeps_the_library(page, sc
     refuse_deletions(page)
     library_name_field(dialog).fill("Scrap refused library")
 
-    click_red_button(delete_library_button(dialog))
+    click_after_guard(delete_library_button(dialog))
 
     expect(page.get_by_text(REFUSED)).to_be_visible()
     expect(heading(page, "Scrap refused library")).to_be_visible()
@@ -722,7 +744,7 @@ def expect_removal_only_after_confirming(page, row, button, title, question):
 
     row().get_by_role("button", name=button, exact=True).click()
     with page.expect_response(lambda r: r.request.method == "DELETE" and r.ok):
-        click_red_button(dialog.get_by_role("button", name=button, exact=True))
+        click_after_guard(dialog.get_by_role("button", name=button, exact=True))
 
     expect(dialog).to_have_count(0)
 
@@ -786,12 +808,14 @@ def test_dialogs_fit_a_narrow_phone(new_page, signed_in_state, scrap_library, la
     try:
         page.goto("/")
         page.locator(".card-link", has_text=long_library).click()
-        page.locator("main .head .title button").last.click()
+        page.locator("main .head .title .icon-btn").last.click()
+        click_after_guard(open_menu(page).get_by_role("button").last)
         expect(page.locator("dialog[open]")).to_be_visible()
         expect_dialog_fits(page)
         page.locator("dialog[open] button").first.click()
 
         page.locator(".card-tools .icon-btn").last.click()
+        click_after_guard(open_menu(page).get_by_role("button").last)
         expect(page.locator("dialog[open]")).to_contain_text(long_file)
         expect_dialog_fits(page)
     finally:
@@ -844,7 +868,7 @@ def test_no_page_scrolls_sideways_on_a_phone(new_page, signed_in_state):
     expect_no_sideways_scroll(page)
     page.keyboard.press("Escape")
 
-    entry(page, "alpha.stl").get_by_role("button", name="Move: alpha.stl").click()
+    choose_action(page, "alpha.stl", "Move")
     expect(page.get_by_role("dialog", name=re.compile("alpha.stl"))).to_be_visible()
     expect_no_sideways_scroll(page)
     page.get_by_role("button", name="Cancel").click()
@@ -958,7 +982,7 @@ def test_slash_is_typed_in_the_description_editor(page):
 
 def test_slash_stays_in_an_open_dialog(page):
     open_folder(page, "Workshop", "Cable clips")
-    entry(page, "clip_8mm.stl").get_by_role("button", name="Move: clip_8mm.stl").click()
+    choose_action(page, "clip_8mm.stl", "Move")
     dialog = page.get_by_role("dialog")
     name = dialog.get_by_role("textbox")
     name.press("/")
@@ -1246,3 +1270,361 @@ def test_phone_tree_reports_that_it_closed(new_page, signed_in_state, close):
 
     expect(page.get_by_role("navigation", name="Libraries")).to_be_hidden()
     expect(tree_button(page)).to_have_attribute("aria-expanded", "false")
+
+
+VIEWS = ["Tiles", "List with details", "List"]
+
+
+@pytest.fixture
+def sized_page(new_page, signed_in_state):
+    """A signed-in page with its own viewport or touch screen."""
+    def open_page(**options):
+        page = new_page(storage_state=signed_in_state, **options)
+        reset_preferences(page)
+        return page
+
+    return open_page
+DESKTOP = {"width": 1280, "height": 720}
+# A finger needs this much, from the requirement
+TOUCH_TARGET_PX = 44
+
+
+def show_view(page, view):
+    page.get_by_role("button", name=view, exact=True).click()
+    expect(page.get_by_role("button", name=view, exact=True)).to_have_attribute("aria-pressed", "true")
+
+
+def tools_of(page, name):
+    """The buttons of one file or folder; the three views name their container differently."""
+    return page.locator(".card-tools, .row-tools, td.tools").filter(has=more_button(page, name))
+
+
+@pytest.mark.parametrize("view", VIEWS)
+def test_a_file_has_four_buttons_and_the_rest_is_in_its_menu(page, view):
+    open_folder(page, "Workshop", "Bracket project")
+    show_view(page, view)
+
+    tools = tools_of(page, "alpha.stl")
+    expect(tools.locator(".icon-btn")).to_have_count(4)
+    expect(tools.get_by_role("button", name="Add to favourites")).to_be_visible()
+    expect(tools.get_by_role("button", name="Open in Bambu Studio")).to_be_visible()
+    expect(tools.get_by_role("link", name="Download")).to_be_visible()
+    more_button(page, "alpha.stl").click()
+    expect(open_menu(page).get_by_role("button")).to_have_text(["Move", "Delete file"])
+    assert open_menu(page).locator(".icon").count() == 2
+    assert menu_entry(page, "Delete file").evaluate("e => getComputedStyle(e).color") == theme_colour(page, "--bad")
+
+
+@pytest.mark.parametrize("view", VIEWS)
+def test_the_menu_of_a_folder_only_moves(page, view):
+    open_folder(page, "Workshop")
+    show_view(page, view)
+
+    more_button(page, "Cable clips").click()
+
+    expect(open_menu(page).get_by_role("button")).to_have_text(["Move"])
+
+
+@pytest.mark.parametrize("folders, actions", [(["Workshop"], ["Move", "Delete library and files"]),
+                                              (["Workshop", "Cable clips"], ["Move"])])
+def test_the_menu_in_the_title_of_a_folder(page, folders, actions):
+    open_folder(page, *folders)
+    title = page.locator("main .head .title")
+    expect(title.locator(".icon-btn")).to_have_count(2)
+
+    title.get_by_role("button", name=f"More actions: {folders[-1]}").click()
+
+    expect(open_menu(page).get_by_role("button")).to_have_text(actions)
+
+
+@pytest.mark.parametrize("role", ["leser", "bearbeiter"])
+def test_others_than_administrators_have_no_menu(page, new_page, role):
+    account = {"name": f"Visitor {role}", "password": "throwaway-guest-password"}
+    api_post(page, "/users", {**account, "role": role})
+    visitor = new_page()
+    api_post(visitor, "/login", account)
+    api_post(visitor, "/me/password", {"old": account["password"], "new": "another-throwaway-password"})
+    visitor.request.patch("/api/v1/me/prefs", data=START_PREFS, headers=API_HEADERS)
+    visitor.goto("/")
+    try:
+        for view in VIEWS:
+            open_folder(visitor, "Workshop", "Bracket project")
+            show_view(visitor, view)
+            expect(visitor.get_by_role("button", name="Add to favourites").first).to_be_visible()
+            expect(visitor.locator(".action-menu")).to_have_count(0)
+            expect(visitor.get_by_role("button", name=re.compile("More actions|Move|Delete"))).to_have_count(0)
+    finally:
+        users = page.request.get("/api/v1/users").json()
+        user_id = next(user["id"] for user in users if user["name"] == account["name"])
+        page.request.delete(f"/api/v1/users/{user_id}", headers=API_HEADERS)
+
+
+def expect_inside_window(page, box):
+    window = page.viewport_size
+    assert box["x"] >= 0 and box["y"] >= 0
+    assert box["x"] + box["width"] <= window["width"] and box["y"] + box["height"] <= window["height"]
+
+
+def resize_window(page, width, height):
+    """Waits until the page has had its resize event, which comes a frame later."""
+    page.set_viewport_size({"width": width, "height": height})
+    page.evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+
+
+@pytest.mark.parametrize("width", [900, 390])
+def test_the_menu_of_the_last_tile_opens_above_at_the_bottom_of_the_window(sized_page, width):
+    page = sized_page(viewport={"width": width, "height": 900})
+    open_folder(page, "Workshop", "Bracket project")
+    button = more_button(page, "charlie.stl")
+    bottom = button.bounding_box()["y"] + button.bounding_box()["height"]
+    resize_window(page, width, int(bottom) + 2)
+
+    button.click()
+
+    expect(open_menu(page)).to_be_visible()
+    menu = open_menu(page).bounding_box()
+    expect_inside_window(page, menu)
+    assert menu["y"] + menu["height"] <= button.bounding_box()["y"]
+
+
+def test_the_menu_opens_below_its_button_when_there_is_room(page):
+    page.set_viewport_size({"width": 1280, "height": 1000})
+    open_folder(page, "Workshop", "Bracket project")
+    button = more_button(page, "alpha.stl")
+
+    button.click()
+
+    expect(open_menu(page)).to_be_visible()
+    assert open_menu(page).bounding_box()["y"] >= button.bounding_box()["y"] + button.bounding_box()["height"]
+
+
+def test_opening_the_menu_focuses_its_first_entry_and_escape_returns(page):
+    open_folder(page, "Workshop", "Bracket project")
+    button = more_button(page, "alpha.stl")
+    expect(button).to_have_attribute("aria-expanded", "false")
+
+    button.press("Enter")
+    expect(button).to_have_attribute("aria-expanded", "true")
+    expect(menu_entry(page, "Move")).to_be_focused()
+    page.keyboard.press("Tab")
+    expect(menu_entry(page, "Delete file")).to_be_focused()
+    page.keyboard.press("Escape")
+
+    expect(open_menu(page)).to_have_count(0)
+    expect(button).to_be_focused()
+    expect(button).to_have_attribute("aria-expanded", "false")
+
+
+def test_escape_returns_to_the_button_after_tabbing_out_of_the_menu(page):
+    open_folder(page, "Workshop", "Bracket project")
+    button = more_button(page, "alpha.stl")
+    button.press("Enter")
+    page.keyboard.press("Tab")
+    page.keyboard.press("Tab")
+
+    page.keyboard.press("Escape")
+
+    expect(open_menu(page)).to_have_count(0)
+    expect(button).to_be_focused()
+
+
+def test_escape_in_the_menu_leaves_the_tree_open(sized_page):
+    page = sized_page(viewport=PHONE)
+    open_folder(page, "Workshop", "Bracket project")
+    tree_button(page).click()
+    # The shade covers the page for the pointer, so the menu is opened from the keyboard
+    more_button(page, "alpha.stl").press("Enter")
+    expect(open_menu(page)).to_be_visible()
+
+    page.keyboard.press("Escape")
+
+    expect(open_menu(page)).to_have_count(0)
+    expect(tree_button(page)).to_have_attribute("aria-expanded", "true")
+
+
+def test_a_click_outside_closes_the_menu(page):
+    open_folder(page, "Workshop", "Bracket project")
+    more_button(page, "alpha.stl").click()
+    expect(open_menu(page)).to_be_visible()
+
+    page.get_by_role("main").get_by_role("heading", level=1).click()
+
+    expect(open_menu(page)).to_have_count(0)
+    expect(more_button(page, "alpha.stl")).to_have_attribute("aria-expanded", "false")
+
+
+def test_a_second_menu_closes_the_first(page):
+    open_folder(page, "Workshop", "Bracket project")
+    more_button(page, "alpha.stl").click()
+    expect(open_menu(page)).to_be_visible()
+
+    more_button(page, "bravo.stl").click()
+
+    expect(more_button(page, "bravo.stl")).to_have_attribute("aria-expanded", "true")
+    expect(more_button(page, "alpha.stl")).to_have_attribute("aria-expanded", "false")
+    expect(open_menu(page)).to_have_count(1)
+
+
+@pytest.mark.parametrize("view", VIEWS)
+@pytest.mark.parametrize("action, title", [("Move", "Move “bravo.stl”"), ("Delete file", "Delete file?")])
+def test_choosing_opens_the_dialog_for_this_entry_and_cancel_returns_to_the_button(page, view, action, title):
+    open_folder(page, "Workshop", "Bracket project")
+    show_view(page, view)
+
+    for cancel in [lambda: cancel_button(dialog).click(), lambda: page.keyboard.press("Escape")]:
+        choose_action(page, "bravo.stl", action)
+        dialog = confirmation(page, title)
+        expect(dialog).to_contain_text("bravo.stl")
+        expect(open_menu(page)).to_have_count(0)
+        expect(page.locator(".viewer")).to_have_count(0)
+
+        cancel()
+
+        expect(page.locator("dialog")).to_have_count(0)
+        expect(more_button(page, "bravo.stl")).to_be_focused()
+
+
+@pytest.mark.parametrize("pointer", ["mouse", "touch"])
+def test_a_double_click_chooses_nothing_in_a_menu_under_the_pointer(sized_page, pointer):
+    page = sized_page(has_touch=True, viewport=DESKTOP)
+    open_folder(page, "Workshop", "Bracket project")
+    button = more_button(page, "alpha.stl")
+    # So low a window that the menu fits neither below nor above, so it covers its own button
+    button.evaluate("b => Object.assign(b.style, { position: 'fixed', zIndex: 1, left: '600px', top: '40px' })")
+    resize_window(page, DESKTOP["width"], 100)
+    x, y = centre(button)
+    press = page.mouse.click if pointer == "mouse" else page.touchscreen.tap
+
+    press(x, y)
+    expect(open_menu(page)).to_be_visible()
+    page.wait_for_timeout(100)
+    assert open_menu(page).evaluate("(menu, [x, y]) => !!document.elementFromPoint(x, y).closest('button')"
+                                    " && menu.contains(document.elementFromPoint(x, y))", [x, y])
+    press(x, y)
+    page.wait_for_timeout(200)
+
+    expect(page.locator("dialog")).to_have_count(0)
+    expect(open_menu(page)).to_be_visible()
+
+
+def test_the_menu_closes_when_the_page_scrolls(sized_page):
+    page = sized_page(viewport={"width": 900, "height": 400})
+    open_folder(page, "Workshop", "Bracket project")
+    more_button(page, "alpha.stl").click()
+    expect(open_menu(page)).to_be_visible()
+
+    page.mouse.wheel(0, 100)
+
+    expect(open_menu(page)).to_have_count(0)
+
+
+def test_a_late_scroll_event_leaves_the_menu_open(page):
+    open_folder(page, "Workshop", "Bracket project")
+    more_button(page, "alpha.stl").click()
+    expect(open_menu(page)).to_be_visible()
+
+    # As for a scroll that ended before the click: the event arrives, but the button stays where it is
+    page.evaluate("document.dispatchEvent(new Event('scroll'))")
+
+    expect(open_menu(page)).to_be_visible()
+
+
+def test_the_menu_closes_when_a_container_around_its_button_scrolls(page):
+    open_folder(page, "Workshop", "Bracket project")
+    show_view(page, "List")
+    more_button(page, "alpha.stl").click()
+    expect(open_menu(page)).to_be_visible()
+
+    # Makes the table wider than its frame, so that the frame scrolls and the page does not
+    page.locator(".table-wrap").evaluate("frame => { frame.firstChild.style.width = '200%'; frame.scrollLeft = 50; }")
+
+    expect(open_menu(page)).to_have_count(0)
+
+
+def test_the_open_menu_stays_inside_a_window_that_gets_smaller(page):
+    open_folder(page, "Workshop", "Bracket project")
+    button = more_button(page, "charlie.stl")
+    button.click()
+    expect(open_menu(page)).to_be_visible()
+    bottom = button.bounding_box()["y"] + button.bounding_box()["height"]
+
+    resize_window(page, 900, int(bottom) + 2)
+
+    expect(open_menu(page)).to_be_visible()
+    expect_inside_window(page, open_menu(page).bounding_box())
+
+
+def touch_page(sized_page, width):
+    """A touch screen with the user agent of a desktop, so that files also have the slicer button."""
+    page = sized_page(viewport={"width": width, "height": 844}, has_touch=True)
+    open_folder(page, "Workshop", "Bracket project")
+    assert page.evaluate("matchMedia('(pointer: coarse)').matches")
+    return page
+
+
+def heights_below_a_finger(locator):
+    return locator.evaluate_all("""(elements, least) => elements.filter(e => e.checkVisibility({ visibilityProperty: true }))
+        .map(e => [e.getAttribute('aria-label') || e.textContent, e.getBoundingClientRect().height])
+        .filter(([, height]) => height < least)""", TOUCH_TARGET_PX)
+
+
+BUTTONS = "button, a.btn, a.icon-btn"
+
+
+@pytest.mark.parametrize("view", VIEWS)
+def test_on_a_touch_screen_every_button_is_high_enough(sized_page, view):
+    page = touch_page(sized_page, PHONE["width"])
+    show_view(page, view)
+    expect(more_button(page, "alpha.stl")).to_be_visible()
+
+    assert heights_below_a_finger(page.locator(BUTTONS)) == []
+    more_button(page, "alpha.stl").click()
+    assert heights_below_a_finger(open_menu(page).get_by_role("button")) == []
+    page.keyboard.press("Escape")
+    menu_button(page).click()
+    assert heights_below_a_finger(page.locator("#account-menu > a, #account-menu > button")) == []
+    page.keyboard.press("Escape")
+    tree_button(page).click()
+    page.get_by_role("button", name="Workshop", exact=True).click()
+    expect(tree_link(page, "Cable clips")).to_be_visible()
+    assert heights_below_a_finger(page.locator("#side a, #side button")) == []
+
+
+@pytest.mark.parametrize("width", [PHONE["width"], NARROW_PHONE["width"]])
+def test_no_tile_overflows_on_a_touch_screen(sized_page, width):
+    page = touch_page(sized_page, width)
+    expect(tools_of(page, "alpha.stl").locator(".icon-btn")).to_have_count(4)
+
+    for card in page.locator("article.card").all():
+        frame = card.bounding_box()
+        for button in card.locator(".card-tools .icon-btn").all():
+            box = button.bounding_box()
+            assert box["x"] >= frame["x"] and box["x"] + box["width"] <= frame["x"] + frame["width"], box
+            assert box["height"] >= TOUCH_TARGET_PX
+    expect_no_sideways_scroll(page)
+
+
+def test_the_loading_bar_of_a_touch_screen_is_below_the_top_bar(sized_page):
+    for width in [PHONE["width"], DESKTOP["width"]]:
+        page = sized_page(viewport={"width": width, "height": 844}, has_touch=True)
+        page.goto("/")
+        expect(heading(page, "Libraries")).to_be_visible()
+        bar = page.locator("header.bar").bounding_box()["height"]
+        assert bar == float(load_bar(page).evaluate("e => parseFloat(getComputedStyle(e).top)"))
+
+
+def size_of(locator):
+    box = locator.bounding_box()
+    return box["width"], box["height"]
+
+
+def test_with_a_mouse_the_sizes_stay(page):
+    open_folder(page, "Workshop", "Bracket project")
+
+    for button in tools_of(page, "alpha.stl").locator(".icon-btn").all():
+        assert size_of(button) == (36, 36)
+    assert size_of(page.get_by_role("button", name="Tiles", exact=True))[1] == 36
+    assert size_of(page.get_by_role("button", name="Add a description"))[1] == 32
+    assert size_of(side_link(page, "Overview"))[1] < TOUCH_TARGET_PX
+    assert size_of(page.locator(".twist").first) == (24, 28)
+    assert size_of(page.locator("header.bar"))[1] == pytest.approx(57, abs=1)
