@@ -19,6 +19,9 @@ USER = "tester"
 PASSWORD = "throwaway-test-password"
 STARTUP_SECONDS = 30
 ACTION_TIMEOUT_MS = 10_000
+APP_NAME = "STL-Copilot"
+# The request for one folder; the list of the libraries has no number
+FOLDER_REQUEST = re.compile(r"/api/v1/folders/\d+\?")
 PHONE = {"width": 390, "height": 844}
 API_HEADERS = {"x-stl-copilot": "1"}
 # The user preferences are kept on the server, so every test starts from these
@@ -34,6 +37,8 @@ LIBRARY_FILES = [
     "Workshop/Sorting/delete-me.stl",
     "Workshop/Sorting/keep-me.stl",
     "Workshop/Archive/old.stl",
+    "Workshop/Cable clips/clip_6mm.stl",
+    "Workshop/Cable clips/clip_8mm.stl",
     "Garage/Shelf/hook.stl",
 ]
 
@@ -245,6 +250,15 @@ def test_large_view_steps_to_the_next_file_and_closes_with_escape(page):
     expect(heading(page, "Bracket project")).to_be_visible()
     expect(entry_names(page)).to_have_text(PROJECT_FILES)
 
+    # A late page change would close the next file or leave the folder
+    open_entry(page, "charlie.stl")
+    page.keyboard.press("ArrowLeft")
+    expect(page.get_by_role("dialog", name="bravo.stl")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(page.get_by_role("dialog")).to_have_count(0)
+    expect(heading(page, "Bracket project")).to_be_visible()
+    expect(page).to_have_title(f"Bracket project · {APP_NAME}")
+
 
 def test_search_lists_only_matches(page):
     page.goto("/")
@@ -377,3 +391,380 @@ def test_no_page_scrolls_sideways_on_a_phone(new_page, signed_in_state):
     page.goto("/#/liste?favorites=1")
     expect(heading(page, "Favourites")).to_be_visible()
     expect_no_sideways_scroll(page)
+
+
+def menu_button(page):
+    return page.get_by_role("button", name="Menu", exact=True)
+
+
+def tree_button(page):
+    return page.get_by_role("button", name="Libraries", exact=True)
+
+
+def tree_link(page, name):
+    """A folder in the tree of the side bar; its accessible name also holds the number of models."""
+    return page.locator(".tree .node a").filter(has=page.get_by_text(name, exact=True))
+
+
+def load_bar(page):
+    """The bar is decoration without a role, hence the class."""
+    return page.locator(".loadbar")
+
+
+def hold_folder_requests(page):
+    """Keeps the folder requests waiting; the test answers them when it wants to."""
+    held = []
+    page.route(FOLDER_REQUEST, held.append)
+    return held
+
+
+def wait_for_requests(page, held, count):
+    for _ in range(100):
+        if len(held) >= count:
+            return
+        page.wait_for_timeout(50)
+    pytest.fail(f"{len(held)} folder requests arrived, expected {count}")
+
+
+def test_phone_menu_is_named_and_closes_with_escape(new_page, signed_in_state):
+    page = new_page(storage_state=signed_in_state, viewport=PHONE)
+    page.goto("/")
+    button = menu_button(page)
+    help_link = page.get_by_role("link", name="Help")
+    expect(button).to_have_attribute("aria-expanded", "false")
+
+    button.click()
+    expect(button).to_have_attribute("aria-expanded", "true")
+    expect(page.locator(f"#{button.get_attribute('aria-controls')}")).to_be_visible()
+    page.keyboard.press("Tab")
+    page.keyboard.press("Tab")
+    expect(button).to_have_attribute("aria-expanded", "true")
+
+    page.keyboard.press("Escape")
+    expect(button).to_have_attribute("aria-expanded", "false")
+    expect(help_link).to_be_hidden()
+    expect(button).to_be_focused()
+
+
+def test_menu_closes_when_the_focus_leaves_it(page):
+    page.goto("/")
+    button = menu_button(page)
+    button.click()
+    expect(button).to_have_attribute("aria-expanded", "true")
+
+    page.keyboard.press("Shift+Tab")
+
+    expect(button).to_have_attribute("aria-expanded", "false")
+    expect(page.get_by_role("link", name="Help")).to_be_hidden()
+
+
+def test_menu_reports_that_a_click_elsewhere_closed_it(page):
+    page.goto("/")
+    button = menu_button(page)
+    button.click()
+
+    page.get_by_role("main").click()
+
+    expect(button).to_have_attribute("aria-expanded", "false")
+
+
+def test_slash_puts_the_focus_into_the_search_field(page):
+    open_folder(page, "Workshop")
+    expect(search_box(page)).to_have_attribute("aria-keyshortcuts", "/")
+
+    page.keyboard.press("/")
+
+    expect(search_box(page)).to_be_focused()
+    expect(search_box(page)).to_have_value("")
+
+
+def test_slash_is_typed_in_the_description_editor(page):
+    open_folder(page, "Workshop", "Cable clips")
+    page.get_by_role("button", name="Add a description").click()
+    editor = page.get_by_role("textbox", name="Description")
+
+    editor.press("/")
+
+    expect(editor).to_be_focused()
+    expect(editor).to_have_value(re.compile("/"))
+
+
+def test_slash_stays_in_an_open_dialog(page):
+    open_folder(page, "Workshop", "Cable clips")
+    entry(page, "clip_8mm.stl").get_by_role("button", name="Move: clip_8mm.stl").click()
+    dialog = page.get_by_role("dialog")
+    name = dialog.get_by_role("textbox")
+    name.press("/")
+    expect(name).to_have_value("/")
+
+    dialog.get_by_role("button", name="Cancel").focus()
+    # A modal dialog keeps the focus anyway, so see that the app leaves the key alone too
+    page.evaluate("addEventListener('keydown', event => { window.keyWasTaken = event.defaultPrevented; })")
+    page.keyboard.press("/")
+
+    assert page.evaluate("window.keyWasTaken") is False
+    expect(dialog.get_by_role("button", name="Cancel")).to_be_focused()
+
+
+def test_slash_does_nothing_in_the_large_view(page):
+    open_folder(page, "Workshop", "Cable clips")
+    open_entry(page, "clip_8mm.stl")
+    view = page.get_by_role("dialog", name="clip_8mm.stl")
+    expect(view).to_be_focused()
+
+    page.keyboard.press("/")
+
+    expect(view).to_be_focused()
+
+
+def test_tab_title_names_the_folder_and_the_open_file(page):
+    page.goto("/")
+    expect(heading(page, "Libraries")).to_be_visible()
+    expect(page).to_have_title(APP_NAME)
+
+    open_folder(page, "Workshop", "Cable clips")
+    expect(page).to_have_title(f"Cable clips · {APP_NAME}")
+    open_entry(page, "clip_8mm.stl")
+    expect(page).to_have_title(f"clip_8mm.stl · {APP_NAME}")
+    page.keyboard.press("ArrowLeft")
+    expect(page).to_have_title(f"clip_6mm.stl · {APP_NAME}")
+    page.keyboard.press("Escape")
+    expect(page).to_have_title(f"Cable clips · {APP_NAME}")
+
+    side_link(page, "Overview").click()
+    expect(page).to_have_title(APP_NAME)
+
+
+def test_page_that_arrives_behind_the_large_view_keeps_the_file_title(page):
+    open_folder(page, "Workshop", "Cable clips")
+    held = hold_folder_requests(page)
+    page.get_by_role("navigation", name="Folder").get_by_role("link", name="Workshop").click()
+    wait_for_requests(page, held, 1)
+    open_entry(page, "clip_8mm.stl")
+
+    held[0].continue_()
+
+    expect(page.locator("main h1")).to_have_text("Workshop")
+    expect(page).to_have_title(f"clip_8mm.stl · {APP_NAME}")
+    page.keyboard.press("Escape")
+    expect(page).to_have_title(f"Workshop · {APP_NAME}")
+
+
+def test_tab_title_is_the_app_name_after_the_session_expired(page):
+    open_folder(page, "Workshop", "Cable clips")
+    expect(page).to_have_title(f"Cable clips · {APP_NAME}")
+    page.context.clear_cookies()
+
+    side_link(page, "Favourites").click()
+
+    expect(page.get_by_role("button", name="Sign in")).to_be_visible()
+    expect(page).to_have_title(APP_NAME)
+
+
+def test_page_that_arrives_after_the_session_expired_leaves_the_title_alone(page):
+    open_folder(page, "Workshop", "Cable clips")
+    held = hold_folder_requests(page)
+    page.get_by_role("navigation", name="Folder").get_by_role("link", name="Workshop").click()
+    wait_for_requests(page, held, 1)
+    answer = held[0].fetch()
+    page.context.clear_cookies()
+    entry(page, "clip_8mm.stl").get_by_role("button", name="Add to favourites").click()
+    expect(page.get_by_role("button", name="Sign in")).to_be_visible()
+
+    with page.expect_response(FOLDER_REQUEST):
+        held[0].fulfill(response=answer)
+    page.wait_for_timeout(200)
+
+    expect(page).to_have_title(APP_NAME)
+
+
+def test_slow_page_shows_the_loading_bar_until_it_arrives(page):
+    page.goto("/")
+    expect(heading(page, "Libraries")).to_be_visible()
+    held = hold_folder_requests(page)
+
+    open_entry(page, "Workshop")
+
+    main = page.get_by_role("main")
+    expect(main).to_have_attribute("aria-busy", "true")
+    expect(load_bar(page)).to_be_visible()
+    bar, content = load_bar(page).bounding_box(), page.locator(".content").bounding_box()
+    assert (bar["height"], bar["y"], bar["width"]) == (2, content["y"], content["width"])
+    expect(heading(page, "Libraries")).to_be_visible()
+    held[0].continue_()
+    expect(heading(page, "Workshop")).to_be_visible()
+    expect(main).not_to_have_attribute("aria-busy", "true")
+    expect(load_bar(page)).to_be_hidden()
+
+
+def test_quick_page_never_shows_the_loading_bar(page):
+    page.goto("/")
+    expect(heading(page, "Libraries")).to_be_visible()
+    load_bar(page).evaluate("""bar => new MutationObserver(() => { if (!bar.hidden) window.barWasShown = true; })
+        .observe(bar, { attributes: true })""")
+
+    open_entry(page, "Workshop")
+
+    expect(heading(page, "Workshop")).to_be_visible()
+    page.wait_for_timeout(400)
+    assert not page.evaluate("window.barWasShown")
+
+
+@pytest.mark.parametrize("motion, moves", [("no-preference", True), ("reduce", False)])
+def test_loading_bar_stands_still_with_reduced_motion(new_page, signed_in_state, motion, moves):
+    page = new_page(storage_state=signed_in_state, reduced_motion=motion)
+    page.goto("/")
+    expect(heading(page, "Libraries")).to_be_visible()
+    hold_folder_requests(page)
+    open_entry(page, "Workshop")
+    expect(load_bar(page)).to_be_visible()
+
+    animation = load_bar(page).evaluate("bar => getComputedStyle(bar, '::before').animationName")
+
+    assert (animation != "none") == moves
+
+
+def test_last_of_two_quick_clicks_wins(page):
+    page.goto("/")
+    expect(heading(page, "Libraries")).to_be_visible()
+    held = hold_folder_requests(page)
+    open_entry(page, "Workshop")
+    open_entry(page, "Garage")
+    wait_for_requests(page, held, 2)
+
+    with page.expect_response(FOLDER_REQUEST):
+        held[0].continue_()
+    page.wait_for_timeout(200)
+    expect(page.get_by_role("main")).to_have_attribute("aria-busy", "true")
+    expect(heading(page, "Libraries")).to_be_visible()
+    held[1].continue_()
+
+    expect(heading(page, "Garage")).to_be_visible()
+    expect(page.get_by_role("main")).not_to_have_attribute("aria-busy", "true")
+    expect(load_bar(page)).to_be_hidden()
+
+
+def fail_next_folder_request(page):
+    page.route(FOLDER_REQUEST, lambda request: request.abort(), times=1)
+
+
+def failure_message(page):
+    return page.get_by_role("main").get_by_text("The server is not responding.")
+
+
+def test_failed_page_can_be_tried_again(page):
+    open_folder(page, "Workshop")
+    fail_next_folder_request(page)
+
+    open_entry(page, "Cable clips")
+
+    expect(failure_message(page)).to_be_visible()
+    expect(page.get_by_role("main")).not_to_have_attribute("aria-busy", "true")
+    expect(load_bar(page)).to_be_hidden()
+    expect(page).to_have_title(APP_NAME)
+    expect(page.get_by_role("main").get_by_role("link", name="Go to overview")).to_be_visible()
+    retry = page.get_by_role("button", name="Try again")
+    expect(retry).not_to_be_focused()
+
+    retry.click()
+
+    expect(heading(page, "Cable clips")).to_be_visible()
+
+
+def test_failed_page_leads_back_to_the_overview(page):
+    open_folder(page, "Workshop")
+    fail_next_folder_request(page)
+    open_entry(page, "Cable clips")
+
+    page.get_by_role("link", name="Go to overview").click()
+
+    expect(heading(page, "Libraries")).to_be_visible()
+
+
+def current_links(page):
+    return page.locator("[aria-current=page]")
+
+
+def background(locator):
+    return locator.evaluate("element => getComputedStyle(element).backgroundColor")
+
+
+def test_projects_list_marks_the_side_link_and_the_filter(page):
+    page.goto("/#/liste?projects=1")
+    side = side_link(page, "Projects")
+    chip = page.get_by_role("group", name="Filters").get_by_role("link", name="Projects")
+
+    expect(side).to_have_attribute("aria-current", "page")
+    expect(chip).to_have_attribute("aria-current", "page")
+    expect(current_links(page)).to_have_count(2)
+    assert background(side) != background(side_link(page, "Favourites"))
+
+
+@pytest.mark.parametrize("address, name", [("/", "Overview"), ("/#/", "Overview"), ("/#/liste?favorites=1", "Favourites")])
+def test_side_bar_marks_the_current_page(page, address, name):
+    page.goto(address)
+
+    expect(side_link(page, name)).to_have_attribute("aria-current", "page")
+    expect(page.get_by_role("navigation", name="Libraries").locator("[aria-current]")).to_have_count(1)
+
+
+def test_tree_branch_opened_later_marks_the_current_folder(page):
+    open_folder(page, "Workshop", "Cable clips")
+
+    page.get_by_role("button", name="Workshop", exact=True).click()
+
+    expect(tree_link(page, "Cable clips")).to_have_attribute("aria-current", "page")
+    expect(current_links(page)).to_have_count(1)
+    tree_link(page, "Workshop").click()
+    expect(tree_link(page, "Workshop")).to_have_attribute("aria-current", "page")
+    expect(tree_link(page, "Cable clips")).not_to_have_attribute("aria-current", "page")
+
+
+def test_skip_link_moves_the_focus_to_the_content(page):
+    open_folder(page, "Workshop")
+    page.reload()
+    expect(heading(page, "Workshop")).to_be_visible()
+    skip = page.get_by_role("button", name="Skip to content")
+    address = page.url
+    expect(skip).not_to_be_in_viewport()
+
+    page.keyboard.press("Tab")
+    expect(skip).to_be_focused()
+    expect(skip).to_be_in_viewport()
+    page.keyboard.press("Enter")
+
+    expect(page.get_by_role("main")).to_be_focused()
+    assert page.url == address
+
+
+def test_phone_tree_takes_the_focus_and_escape_gives_it_back(new_page, signed_in_state):
+    page = new_page(storage_state=signed_in_state, viewport=PHONE)
+    page.goto("/")
+    button = tree_button(page)
+    expect(button).to_have_attribute("aria-expanded", "false")
+    expect(button).to_have_attribute("aria-controls", "side")
+
+    button.press("Enter")
+    expect(button).to_have_attribute("aria-expanded", "true")
+    expect(side_link(page, "Overview")).to_be_focused()
+    page.keyboard.press("Escape")
+
+    expect(page.get_by_role("navigation", name="Libraries")).to_be_hidden()
+    expect(button).to_have_attribute("aria-expanded", "false")
+    expect(button).to_be_focused()
+
+
+@pytest.mark.parametrize("close", ["shade", "link"])
+def test_phone_tree_reports_that_it_closed(new_page, signed_in_state, close):
+    page = new_page(storage_state=signed_in_state, viewport=PHONE)
+    page.goto("/")
+    tree_button(page).click()
+
+    if close == "shade":
+        # The tree covers the left part of the shade
+        page.locator(".shade").click(position={"x": PHONE["width"] - 10, "y": PHONE["height"] // 2})
+    else:
+        side_link(page, "Favourites").click()
+
+    expect(page.get_by_role("navigation", name="Libraries")).to_be_hidden()
+    expect(tree_button(page)).to_have_attribute("aria-expanded", "false")
