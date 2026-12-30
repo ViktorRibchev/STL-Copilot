@@ -441,21 +441,51 @@ def test_deleting_a_library_needs_its_name(page, scrap_library, typed, accepted)
     expect(delete_library_button(dialog)).to_be_enabled(enabled=accepted)
 
 
-def test_enter_deletes_a_library_only_with_the_right_name(page, scrap_library):
+def test_enter_deletes_a_library_only_while_the_name_is_right(page, scrap_library):
     folder = scrap_library("Scrap enter", "inside.stl")
     dialog = ask_to_delete_library(page, "Scrap enter")
     deletions = recorded_deletions(page)
-    library_name_field(dialog).fill("Scrap")
-    library_name_field(dialog).press("Enter")
-    expect(dialog).to_be_visible()
+    name_field = library_name_field(dialog)
+    # One dialog for all of them: a name that was right before must not leave the button enabled
+    for wrong in ["Scrap", ""]:
+        name_field.fill("Scrap enter")
+        expect(delete_library_button(dialog)).to_be_enabled()
+
+        name_field.fill(wrong)
+
+        expect(delete_library_button(dialog)).to_be_disabled()
+        name_field.press("Enter")
+        expect(dialog).to_be_visible()
     assert not deletions
 
-    library_name_field(dialog).fill("Scrap enter")
-    library_name_field(dialog).press("Enter")
+    name_field.fill("Scrap enter")
+    name_field.press("Enter")
 
     expect(heading(page, "Libraries")).to_be_visible()
     expect(entry(page, "Scrap enter")).to_have_count(0)
+    assert len(deletions) == 1
     assert not folder.exists()
+
+
+def rename_library(page, name, new_name):
+    libraries = page.request.get("/api/v1/libraries").json()
+    library_id = next(library["id"] for library in libraries if library["name"] == name)
+    response = page.request.patch(f"/api/v1/libraries/{library_id}", data={"name": new_name}, headers=API_HEADERS)
+    assert response.ok, response.text()
+
+
+def test_an_empty_input_never_confirms_a_library_named_with_spaces(page, scrap_library):
+    scrap_library("Scrap spaces")
+    open_folder(page, "Scrap spaces")
+    rename_library(page, "Scrap spaces", "   ")
+    page.reload()
+    page.get_by_role("main").get_by_role("button", name="Delete library and files").click()
+    dialog = confirmation(page, "Delete library and files?")
+
+    for typed in ["x", "", "   "]:
+        library_name_field(dialog).fill(typed)
+
+        expect(delete_library_button(dialog)).to_be_disabled()
 
 
 def refuse_deletions(page):

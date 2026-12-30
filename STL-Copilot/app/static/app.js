@@ -377,7 +377,9 @@ function confirmDialog({ title, text, action, mustType }) {
   const confirmed = 'confirmed';
   const ok = h('button', { class: 'btn danger solid', value: confirmed, disabled: !!mustType }, action);
   const cancel = h('button', { type: 'button', class: 'btn', onclick: () => dlg.close() }, t('cancel'));
-  const typed = mustType && h('input', { autocomplete: 'off', spellcheck: 'false', oninput: () => { ok.disabled = typed.value.trim() !== mustType.trim(); } });
+  // Nothing entered never confirms, also not for a name that is only spaces
+  const isRightText = entered => entered !== '' && entered === mustType.trim();
+  const typed = mustType && h('input', { autocomplete: 'off', spellcheck: 'false', oninput: () => { ok.disabled = !isRightText(typed.value.trim()); } });
   const dlg = h('dialog', { class: 'welcome confirm', 'aria-labelledby': 'confirm-h', 'aria-describedby': 'confirm-text' },
     h('form', { method: 'dialog' }, h('h2', { id: 'confirm-h' }, title), h('p', { id: 'confirm-text' }, text), typed && field(t('type_lib_name'), typed),
       h('div', { class: 'welcome-foot' }, cancel, ok)));
