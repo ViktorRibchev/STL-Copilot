@@ -372,10 +372,15 @@ const deleteLibrary = guard(async (id, name, files, after) => {
   if (!await confirmDialog({ title: t('del_lib_files_h'), text: t('del_lib_files_q', name, nf(files || 0)), action: t('del_lib'), mustType: name })) return;
   await api(`/libraries/${id}?files=true`, { method: 'DELETE' }); toast(t('deleted', name)); after(); loadTree(); loadStats();
 });
+// The red button can appear right where the pointer just clicked, so the rest of a double click must not confirm
+const DOUBLE_CLICK_GUARD_MS = 500;
 // Asks before something is lost and resolves with true only for the red button; mustType is a text the user has to enter first
 function confirmDialog({ title, text, action, mustType }) {
   const confirmed = 'confirmed';
-  const ok = h('button', { class: 'btn danger solid', value: confirmed, disabled: !!mustType }, action);
+  let openedAt;
+  // A click made with the keyboard has a detail of 0; it cannot be half of a double click
+  const isTooEarly = click => click.detail !== 0 && click.timeStamp - openedAt < DOUBLE_CLICK_GUARD_MS;
+  const ok = h('button', { class: 'btn danger solid', value: confirmed, disabled: !!mustType, onclick: click => { if (isTooEarly(click)) click.preventDefault(); } }, action);
   const cancel = h('button', { type: 'button', class: 'btn', onclick: () => dlg.close() }, t('cancel'));
   // Nothing entered never confirms, also not for a name that is only spaces
   const isRightText = entered => entered !== '' && entered === mustType.trim();
@@ -391,7 +396,7 @@ function confirmDialog({ title, text, action, mustType }) {
       NAVIGATION.forEach(name => removeEventListener(name, leave));
       dlg.remove(); resolve(dlg.returnValue === confirmed);
     });
-    document.body.append(dlg); dlg.showModal(); (typed || cancel).focus();
+    document.body.append(dlg); dlg.showModal(); openedAt = performance.now(); (typed || cancel).focus();
   });
 }
 const downloadLink = (e, small) => h('a', { class: small ? 'icon-btn' : 'btn', href: downloadUrl(e), download: '', title: e.is_dir ? t('download_zip') : t('download'), 'aria-label': e.is_dir ? t('download_zip') : t('download'), onclick: ev => ev.stopPropagation() }, icon('download'), !small && (e.is_dir ? t('download_zip') : t('download')));

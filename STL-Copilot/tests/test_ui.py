@@ -25,6 +25,7 @@ APP_NAME = "STL-Copilot"
 FOLDER_REQUEST = re.compile(r"/api/v1/folders/\d+\?")
 PHONE = {"width": 390, "height": 844}
 NARROW_PHONE = {"width": 320, "height": 640}
+DOUBLE_CLICK_GUARD_MS = 500  # from the requirement, so deliberately not read from the app
 API_HEADERS = {"x-stl-copilot": "1"}
 # The user preferences are kept on the server, so every test starts from these
 START_PREFS = {"view": "kacheln", "welcomeOff": True, "previews": "aus"}
@@ -344,6 +345,13 @@ def delete_button(dialog):
     return dialog.get_by_role("button", name="Delete file", exact=True)
 
 
+def click_red_button(button):
+    """Clicks like a person who has read the question; an earlier click could be half of a double click."""
+    expect(button).to_be_visible()
+    button.page.wait_for_timeout(DOUBLE_CLICK_GUARD_MS)
+    button.click()
+
+
 def theme_colour(page, name):
     return page.evaluate("""name => {
         const probe = document.body.appendChild(document.createElement('i'));
@@ -375,7 +383,7 @@ def test_confirmed_delete_removes_the_file(page, scrap_library):
     folder = scrap_library("Scrap confirm", "gone.stl")
     open_folder(page, "Scrap confirm")
 
-    delete_button(ask_to_delete_file(page, "gone.stl")).click()
+    click_red_button(delete_button(ask_to_delete_file(page, "gone.stl")))
 
     expect(entry(page, "gone.stl")).to_have_count(0)
     assert not (folder / "gone.stl").exists()
@@ -412,6 +420,59 @@ def test_click_outside_the_dialog_deletes_nothing_and_leaves_it_open(page, scrap
 
     expect(dialog).to_be_visible()
     assert not deletions
+
+
+def centre(element):
+    box = element.bounding_box()
+    return box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+
+
+def move_under_the_red_button(page, opener):
+    """Puts the button that asks exactly where the dialog then shows its red button."""
+    opener.click()
+    red = delete_button(confirmation(page, "Delete file?"))
+    x, y = centre(red)
+    page.keyboard.press("Escape")
+    expect(page.locator("dialog")).to_have_count(0)
+    opener.evaluate("""(element, [x, y]) => Object.assign(element.style, {
+        position: 'fixed', zIndex: 1, left: `${x - element.offsetWidth / 2}px`, top: `${y - element.offsetHeight / 2}px`,
+    })""", [x, y])
+    assert centre(opener) == pytest.approx((x, y), abs=1)
+    return x, y
+
+
+@pytest.mark.parametrize("pointer, gap_ms", [("mouse", 60), ("mouse", 300), ("touch", 150)])
+def test_the_second_click_of_a_double_click_deletes_nothing(new_page, signed_in_state, scrap_library, pointer, gap_ms):
+    folder = scrap_library(f"Scrap double {pointer} {gap_ms}", "keep.stl")
+    page = new_page(storage_state=signed_in_state, has_touch=True)
+    open_folder(page, f"Scrap double {pointer} {gap_ms}")
+    opener = entry(page, "keep.stl").get_by_role("button", name="Delete file: keep.stl")
+    x, y = move_under_the_red_button(page, opener)
+    deletions = recorded_deletions(page)
+    press = page.mouse.click if pointer == "mouse" else page.touchscreen.tap
+    dialog = confirmation(page, "Delete file?")
+
+    press(x, y)
+    expect(dialog).to_be_visible()
+    page.wait_for_timeout(gap_ms)
+    assert delete_button(dialog).evaluate("(red, [x, y]) => red.contains(document.elementFromPoint(x, y))", [x, y])
+    press(x, y)
+    page.wait_for_timeout(200)
+
+    expect(dialog).to_be_visible()
+    assert not deletions
+    assert (folder / "keep.stl").is_file()
+
+
+@pytest.mark.parametrize("key", ["Enter", "Space"])
+def test_the_keyboard_confirms_at_once(page, scrap_library, key):
+    folder = scrap_library(f"Scrap key {key}", "gone.stl")
+    open_folder(page, f"Scrap key {key}")
+
+    delete_button(ask_to_delete_file(page, "gone.stl")).press(key)
+
+    expect(entry(page, "gone.stl")).to_have_count(0)
+    assert not (folder / "gone.stl").exists()
 
 
 def ask_to_delete_library(page, name):
@@ -467,6 +528,14 @@ def test_enter_deletes_a_library_only_while_the_name_is_right(page, scrap_librar
     assert not folder.exists()
 
 
+def test_a_library_name_is_shown_as_it_has_to_be_typed(page, scrap_library):
+    scrap_library("Scrap two  spaces")
+    dialog = ask_to_delete_library(page, "Scrap two  spaces")
+
+    # inner_text, because expect() would fold the two spaces into one
+    assert "“Scrap two  spaces”" in dialog.locator("p").inner_text()
+
+
 def rename_library(page, name, new_name):
     libraries = page.request.get("/api/v1/libraries").json()
     library_id = next(library["id"] for library in libraries if library["name"] == name)
@@ -517,7 +586,7 @@ def test_refused_file_deletion_shows_the_error_and_keeps_the_file(page, scrap_li
     open_folder(page, "Scrap refused file")
     refuse_deletions(page)
 
-    delete_button(ask_to_delete_file(page, "stays.stl")).click()
+    click_red_button(delete_button(ask_to_delete_file(page, "stays.stl")))
 
     expect(page.get_by_text(REFUSED)).to_be_visible()
     expect(entry(page, "stays.stl")).to_be_visible()
@@ -529,7 +598,7 @@ def test_refused_library_deletion_shows_the_error_and_keeps_the_library(page, sc
     refuse_deletions(page)
     library_name_field(dialog).fill("Scrap refused library")
 
-    delete_library_button(dialog).click()
+    click_red_button(delete_library_button(dialog))
 
     expect(page.get_by_text(REFUSED)).to_be_visible()
     expect(heading(page, "Scrap refused library")).to_be_visible()
@@ -653,7 +722,7 @@ def expect_removal_only_after_confirming(page, row, button, title, question):
 
     row().get_by_role("button", name=button, exact=True).click()
     with page.expect_response(lambda r: r.request.method == "DELETE" and r.ok):
-        dialog.get_by_role("button", name=button, exact=True).click()
+        click_red_button(dialog.get_by_role("button", name=button, exact=True))
 
     expect(dialog).to_have_count(0)
 
