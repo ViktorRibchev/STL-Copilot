@@ -331,12 +331,13 @@ const openSlicer = guard(async (e, which) => {
   toast(t('slicer_sent', SLICERS[which]), { action: h('a', { href: '#/hilfe', onclick: () => closeViewer() }, t('slicer_help')) });
 });
 const downloadUrl = e => `/api/v1/${e.is_dir ? 'folders' : 'files'}/${e.id}/download`;
-const deleteBtn = (e, small) => !e.is_dir && canManage() && h('button', { type: 'button', class: small ? 'icon-btn' : 'btn danger', title: t('del_file'), 'aria-label': `${t('del_file')}: ${e.name}`, onclick: guard(async ev => {
-  ev.stopPropagation(); if (!await confirmDialog({ title: t('del_file_h'), text: t('del_file_q', e.name), action: t('del_file') })) return;
+const deleteBtn = (e, small) => !e.is_dir && canManage() && h('button', { type: 'button', class: small ? 'icon-btn' : 'btn danger', title: t('del_file'), 'aria-label': `${t('del_file')}: ${e.name}`, onclick: ev => { ev.stopPropagation(); deleteFile(e); } }, icon('trash'), !small && t('del_file'));
+const deleteFile = guard(async e => {
+  if (!await confirmDialog({ title: t('del_file_h'), text: t('del_file_q', e.name), action: t('del_file') })) return;
   await api('/files/' + e.id, { method: 'DELETE' }); toast(t('deleted', e.name));
   if (viewer) { closeViewer(true); history.replaceState(null, '', location.hash || '#/'); }
   route(); loadTree(); loadStats();
-}) }, icon('trash'), !small && t('del_file'));
+});
 // Datei, Ordner oder Bibliothek in einen anderen Ordner verschieben, auf Wunsch in einen neuen
 const moveBtn = (e, small) => canManage() && h('button', { type: 'button', class: small ? 'icon-btn' : 'btn', title: t('move'), 'aria-label': `${t('move')}: ${e.name}`, onclick: guard(async ev => { ev.stopPropagation(); await moveDialog(e); }) }, icon('move'), !small && t('move'));
 async function moveDialog(e) {
@@ -372,15 +373,15 @@ const deleteLibrary = guard(async (id, name, files, after) => {
   if (!await confirmDialog({ title: t('del_lib_files_h'), text: t('del_lib_files_q', name, nf(files || 0)), action: t('del_lib'), mustType: name })) return;
   await api(`/libraries/${id}?files=true`, { method: 'DELETE' }); toast(t('deleted', name)); after(); loadTree(); loadStats();
 });
-// The red button can appear right where the pointer just clicked, so the rest of a double click must not confirm
+// What has just opened can lie right where the pointer clicked, so the rest of a double click must not choose it
 const DOUBLE_CLICK_GUARD_MS = 500;
+// A click made with the keyboard has a detail of 0; it cannot be half of a double click
+const isRestOfDoubleClick = (click, openedAt) => click.detail !== 0 && click.timeStamp - openedAt < DOUBLE_CLICK_GUARD_MS;
 // Asks before something is lost and resolves with true only for the red button; mustType is a text the user has to enter first
 function confirmDialog({ title, text, action, mustType }) {
   const confirmed = 'confirmed';
   let openedAt;
-  // A click made with the keyboard has a detail of 0; it cannot be half of a double click
-  const isTooEarly = click => click.detail !== 0 && click.timeStamp - openedAt < DOUBLE_CLICK_GUARD_MS;
-  const ok = h('button', { class: 'btn danger solid', value: confirmed, disabled: !!mustType, onclick: click => { if (isTooEarly(click)) click.preventDefault(); } }, action);
+  const ok = h('button', { class: 'btn danger solid', value: confirmed, disabled: !!mustType, onclick: click => { if (isRestOfDoubleClick(click, openedAt)) click.preventDefault(); } }, action);
   const cancel = h('button', { type: 'button', class: 'btn', onclick: () => dlg.close() }, t('cancel'));
   // Nothing entered never confirms, also not for a name that is only spaces
   const isRightText = entered => entered !== '' && entered === mustType.trim();
