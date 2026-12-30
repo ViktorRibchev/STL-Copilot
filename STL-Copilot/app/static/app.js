@@ -199,12 +199,13 @@ function toggleTree(side) {
   setTreeOpen(open); if (open) side.querySelector('a').focus();
 }
 const isTypingTarget = el => !!el.closest?.('textarea, select, input:not([type=checkbox], [type=radio], [type=range], [type=color]), [contenteditable]');
+const isDialogOpen = () => !!document.querySelector('dialog[open]');
 function focusSearchOnSlash(e) {
-  if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || !shell.q?.isConnected || viewer || isTypingTarget(e.target) || document.querySelector('dialog[open]')) return;
+  if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || !shell.q?.isConnected || viewer || isTypingTarget(e.target) || isDialogOpen()) return;
   e.preventDefault(); shell.q.focus();
 }
 function closeOnEscape(e) {
-  if (e.key !== 'Escape' || !menu?.isConnected) return;
+  if (e.key !== 'Escape' || !menu?.isConnected || isDialogOpen()) return;
   if (!menu.hidden) { setMenuOpen(false); menuButton.focus(); }
   else if (document.body.classList.contains('side-open')) { setTreeOpen(false); treeButton.focus(); }
 }
@@ -247,7 +248,7 @@ async function uploadDialog(files) {
       h('ul', { class: 'muted small' }, files.map(f => h('li', null, `${f.name} (${bytes(f.size)})`))), state, err, h('div', { class: 'welcome-foot' }, cancel, ok)));
   document.body.append(dlg); dlg.showModal(); if (to.value) ok.focus(); else name.select();
 }
-const dropping = e => canManage() && !document.querySelector('dialog[open]') && e.dataTransfer?.types.includes('Files');
+const dropping = e => canManage() && !isDialogOpen() && e.dataTransfer?.types.includes('Files');
 addEventListener('dragover', e => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); if (dropping(e)) document.body.dataset.drop = t('upload_drop'); });
 addEventListener('dragleave', e => { if (!e.relatedTarget) delete document.body.dataset.drop; });
 addEventListener('drop', e => {
@@ -331,7 +332,7 @@ const openSlicer = guard(async (e, which) => {
 });
 const downloadUrl = e => `/api/v1/${e.is_dir ? 'folders' : 'files'}/${e.id}/download`;
 const deleteBtn = (e, small) => !e.is_dir && canManage() && h('button', { type: 'button', class: small ? 'icon-btn' : 'btn danger', title: t('del_file'), 'aria-label': `${t('del_file')}: ${e.name}`, onclick: guard(async ev => {
-  ev.stopPropagation(); if (!confirm(t('del_file_q', e.name))) return;
+  ev.stopPropagation(); if (!await confirmDialog({ title: t('del_file_h'), text: t('del_file_q', e.name), action: t('del_file') })) return;
   await api('/files/' + e.id, { method: 'DELETE' }); toast(t('deleted', e.name));
   if (viewer) { closeViewer(true); history.replaceState(null, '', location.hash || '#/'); }
   route(); loadTree(); loadStats();
@@ -368,10 +369,29 @@ async function moveDialog(e) {
   document.body.append(dlg); dlg.showModal(); to.focus();
 }
 const deleteLibrary = guard(async (id, name, files, after) => {
-  const typed = prompt(t('del_lib_files_q', name, nf(files || 0))); if (typed === null) return;
-  if (typed.trim() !== name.trim()) throw new Error(errText('name_falsch'));
+  if (!await confirmDialog({ title: t('del_lib_files_h'), text: t('del_lib_files_q', name, nf(files || 0)), action: t('del_lib'), mustType: name })) return;
   await api(`/libraries/${id}?files=true`, { method: 'DELETE' }); toast(t('deleted', name)); after(); loadTree(); loadStats();
 });
+// Asks before something is lost and resolves with true only for the red button; mustType is a text the user has to enter first
+function confirmDialog({ title, text, action, mustType }) {
+  const confirmed = 'confirmed';
+  const ok = h('button', { class: 'btn danger solid', value: confirmed, disabled: !!mustType }, action);
+  const cancel = h('button', { type: 'button', class: 'btn', onclick: () => dlg.close() }, t('cancel'));
+  const typed = mustType && h('input', { autocomplete: 'off', spellcheck: 'false', oninput: () => { ok.disabled = typed.value.trim() !== mustType.trim(); } });
+  const dlg = h('dialog', { class: 'welcome confirm', 'aria-labelledby': 'confirm-h', 'aria-describedby': 'confirm-text' },
+    h('form', { method: 'dialog' }, h('h2', { id: 'confirm-h' }, title), h('p', { id: 'confirm-text' }, text), typed && field(t('type_lib_name'), typed),
+      h('div', { class: 'welcome-foot' }, cancel, ok)));
+  return new Promise(resolve => {
+    // Unlike a question of the browser, a dialog does not stop Back, so leaving the page means cancel
+    const leave = () => dlg.close(), NAVIGATION = ['hashchange', 'popstate'];
+    NAVIGATION.forEach(name => addEventListener(name, leave));
+    dlg.addEventListener('close', () => {
+      NAVIGATION.forEach(name => removeEventListener(name, leave));
+      dlg.remove(); resolve(dlg.returnValue === confirmed);
+    });
+    document.body.append(dlg); dlg.showModal(); (typed || cancel).focus();
+  });
+}
 const downloadLink = (e, small) => h('a', { class: small ? 'icon-btn' : 'btn', href: downloadUrl(e), download: '', title: e.is_dir ? t('download_zip') : t('download'), 'aria-label': e.is_dir ? t('download_zip') : t('download'), onclick: ev => ev.stopPropagation() }, icon('download'), !small && (e.is_dir ? t('download_zip') : t('download')));
 const quickSlice = e => { const [s] = slicersFor(e); return s && iconBtn('print', t('open_in', SLICERS[s]), ev => { ev.preventDefault(); ev.stopPropagation(); openSlicer(e, s); }); };
 
@@ -654,7 +674,7 @@ function closeViewer(fromHistory) {
 }
 addEventListener('popstate', () => { if (viewer) closeViewer(true); });
 addEventListener('keydown', e => {
-  if (!viewer || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
+  if (!viewer || isDialogOpen() || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
   if (e.key === 'Escape') closeViewer(); else if (e.key === 'ArrowLeft') step(-1); else if (e.key === 'ArrowRight') step(1);
   else if (e.key === 'Tab') { const f = [...viewer.dlg.querySelectorAll('button,a[href],select,input')].filter(x => x.offsetParent); const a = f[0], b = f.at(-1); if (e.shiftKey && (document.activeElement === a || document.activeElement === viewer.dlg)) { e.preventDefault(); b.focus(); } else if (!e.shiftKey && document.activeElement === b) { e.preventDefault(); a.focus(); } }
 });
@@ -744,7 +764,7 @@ async function apiTab() {
   const scope = select([['lesen', t('lesen')], ...(me.role === 'leser' ? [] : [['schreiben', t('schreiben')]]), ...(canManage() ? [['verwalten', t('verwalten')]] : [])], 'lesen', () => {}, t('scope')), days = select([['', t('forever')], ...['30', '90', '365'].map(n => [n, t('days', n)])], '', () => {}, t('expires'));
   const load = async () => {
     const rows = await api('/tokens');
-    box.replaceChildren(rows.length ? h('div', { class: 'items' }, rows.map(r => h('div', { class: 'item' }, h('div', null, h('strong', null, r.name), h('p', { class: 'muted' }, h('code', null, r.hint), ` · ${t(r.scope)} · ${r.expires ? t('until', date(r.expires)) : t('forever')} · ${t('last_used')}: ${r.last_used ? dateTime(r.last_used) : t('never')}`)), h('button', { type: 'button', class: 'btn small danger', onclick: guard(async () => { if (confirm(t('revoke_q', r.name))) { await api('/tokens/' + r.id, { method: 'DELETE' }); load(); } }) }, t('revoke'))))) : h('p', { class: 'muted' }, t('no_tokens')));
+    box.replaceChildren(rows.length ? h('div', { class: 'items' }, rows.map(r => h('div', { class: 'item' }, h('div', null, h('strong', null, r.name), h('p', { class: 'muted' }, h('code', null, r.hint), ` · ${t(r.scope)} · ${r.expires ? t('until', date(r.expires)) : t('forever')} · ${t('last_used')}: ${r.last_used ? dateTime(r.last_used) : t('never')}`)), h('button', { type: 'button', class: 'btn small danger', onclick: guard(async () => { if (await confirmDialog({ title: t('revoke_h'), text: t('revoke_q', r.name), action: t('revoke') })) { await api('/tokens/' + r.id, { method: 'DELETE' }); load(); } }) }, t('revoke'))))) : h('p', { class: 'muted' }, t('no_tokens')));
   };
   await load();
   return h('div', null, h('p', { class: 'muted' }, t('api_text')), form([field(t('name'), name), field(t('scope'), scope), field(t('expires'), days)], t('create_token'), async f => {
@@ -760,7 +780,7 @@ async function libsTab() {
       const nm = h('input', { value: r.name, required: true, maxLength: 80 }), ex = h('textarea', { rows: 3 }); ex.value = r.excludes;
       return h('details', { class: 'item lib' }, h('summary', null, h('strong', null, r.name), h('p', { class: 'muted' }, h('code', null, r.path), ` · ${r.status === 'fehlt' ? t('missing') : `${t('nfiles', r.files || 0)}, ${bytes(r.size || 0)}`} · ${r.writable ? t('writable') : t('readonly')} · ${r.scanned ? t('scanned', dateTime(r.scanned)) : t('not_scanned')}`)),
         form([field(t('lib_name'), nm), field(t('excludes'), ex)], t('save'), async () => { await api('/libraries/' + r.id, { method: 'PATCH', body: { name: nm.value.trim(), excludes: ex.value } }); toast(t('saved')); after(); }),
-        h('div', { class: 'head-tools' }, h('button', { type: 'button', class: 'btn small danger', onclick: guard(async () => { if (confirm(t('del_lib_q', r.name))) { await api('/libraries/' + r.id, { method: 'DELETE' }); after(); } }) }, t('remove')),
+        h('div', { class: 'head-tools' }, h('button', { type: 'button', class: 'btn small danger', onclick: guard(async () => { if (await confirmDialog({ title: t('del_lib_h'), text: t('del_lib_q', r.name), action: t('remove') })) { await api('/libraries/' + r.id, { method: 'DELETE' }); after(); } }) }, t('remove')),
         !desktop && h('button', { type: 'button', class: 'btn small danger', onclick: () => deleteLibrary(r.id, r.name, r.files, after) }, icon('trash'), t('del_lib'))));
     })));
   };
@@ -786,7 +806,7 @@ async function usersTab() {
     const rows = await api('/users'), patch = (r, body) => guard(async () => { try { await api('/users/' + r.id, { method: 'PATCH', body }); toast(t('saved')); } finally { load(); } })();
     box.replaceChildren(h('div', { class: 'items' }, rows.map(r => h('div', { class: 'item' }, h('div', null, h('strong', null, r.name), !r.active && h('span', { class: 'bad' }, ' ' + t('blocked'))), h('div', { class: 'item-tools' }, select(roles, r.role, v => patch(r, { role: v }), t('role')),
       h('button', { type: 'button', class: 'btn small', onclick: () => pwForm(r) }, t('set_pw')),
-      r.id !== me.id && [h('button', { type: 'button', class: 'btn small', onclick: () => patch(r, { active: !r.active }) }, r.active ? t('block') : t('unblock')), h('button', { type: 'button', class: 'btn small danger', onclick: guard(async () => { if (confirm(t('del_user_q', r.name))) { await api('/users/' + r.id, { method: 'DELETE' }); load(); } }) }, t('remove'))])))));
+      r.id !== me.id && [h('button', { type: 'button', class: 'btn small', onclick: () => patch(r, { active: !r.active }) }, r.active ? t('block') : t('unblock')), h('button', { type: 'button', class: 'btn small danger', onclick: guard(async () => { if (await confirmDialog({ title: t('del_user_h'), text: t('del_user_q', r.name), action: t('remove') })) { await api('/users/' + r.id, { method: 'DELETE' }); load(); } }) }, t('remove'))])))));
     function pwForm(r) { const i = h('input', { type: 'password', required: true, minLength: 8, autocomplete: 'new-password' }); const f = form([field(t('set_pw_q', r.name), i)], t('save'), async () => { await api('/users/' + r.id, { method: 'PATCH', body: { password: i.value } }); toast(t('saved')); load(); }); box.querySelector('.form')?.remove(); box.append(f); i.focus(); }
   };
   await load(); const n = h('input', { required: true, maxLength: 60, autocomplete: 'off' }), p = h('input', { type: 'password', required: true, minLength: 8, autocomplete: 'new-password' }), ro = select(roles, 'leser', () => {}, t('role'));

@@ -12,7 +12,7 @@ import pytest
 
 pytest.importorskip("playwright.sync_api")
 
-from playwright.sync_api import Dialog, expect, sync_playwright  # noqa: E402
+from playwright.sync_api import expect, sync_playwright  # noqa: E402
 
 APP_DIR = Path(__file__).parent.parent
 USER = "tester"
@@ -24,6 +24,7 @@ APP_NAME = "STL-Copilot"
 # The request for one folder; the list of the libraries has no number
 FOLDER_REQUEST = re.compile(r"/api/v1/folders/\d+\?")
 PHONE = {"width": 390, "height": 844}
+NARROW_PHONE = {"width": 320, "height": 640}
 API_HEADERS = {"x-stl-copilot": "1"}
 # The user preferences are kept on the server, so every test starts from these
 START_PREFS = {"view": "kacheln", "welcomeOff": True, "previews": "aus"}
@@ -35,8 +36,6 @@ LIBRARY_FILES = [
     "Workshop/Search/gizmo-wrench.stl",
     "Workshop/Starred/star-me.stl",
     "Workshop/Sorting/move-me.stl",
-    "Workshop/Sorting/delete-me.stl",
-    "Workshop/Sorting/keep-me.stl",
     "Workshop/Archive/old.stl",
     "Workshop/Cable clips/clip_6mm.stl",
     "Workshop/Cable clips/clip_8mm.stl",
@@ -296,40 +295,396 @@ def test_moved_file_is_in_the_target_folder(page, library):
     expect(entry(page, "move-me.stl")).to_be_visible()
 
 
-def delete_file(page, name, answer):
-    """Presses Delete and answers the question; returns the question."""
-    questions = []
-
-    def reply(dialog):
-        questions.append(dialog.message)
-        answer(dialog)
-
-    page.once("dialog", reply)
-    entry(page, name).get_by_role("button", name=f"Delete file: {name}").click()
-    assert len(questions) == 1
-    return questions[0]
+def confirmation(page, title):
+    return page.get_by_role("dialog", name=title, exact=True)
 
 
-def test_confirmed_delete_removes_the_file(page, library):
-    open_folder(page, "Workshop", "Sorting")
-
-    assert "delete-me.stl" in delete_file(page, "delete-me.stl", Dialog.accept)
-
-    expect(entry(page, "delete-me.stl")).to_have_count(0)
-    assert not (library / "Workshop/Sorting/delete-me.stl").exists()
+def cancel_button(dialog):
+    return dialog.get_by_role("button", name="Cancel", exact=True)
 
 
-def test_cancelled_delete_keeps_the_file(page, library):
-    open_folder(page, "Workshop", "Sorting")
+def recorded_deletions(page):
     deletions = []
     page.on("request", lambda request: request.method == "DELETE" and deletions.append(request.url))
+    return deletions
 
-    delete_file(page, "keep-me.stl", Dialog.dismiss)
 
+def api_post(page, path, data):
+    response = page.request.post(f"/api/v1{path}", data=data, headers=API_HEADERS)
+    assert response.ok, response.text()
+    return response.json()
+
+
+@pytest.fixture
+def scrap_library(page, library):
+    """Creates libraries that a test may delete from; what is left of them goes away afterwards."""
+    created = []
+
+    def create(name, *files):
+        made = api_post(page, "/libraries/new", {"name": name})
+        created.append(made["id"])
+        for file in files:
+            upload = page.request.put(f"/api/v1/folders/{made['folder']}/files/{file}", data=TRIANGLE_STL.encode(),
+                                      headers={**API_HEADERS, "content-type": "application/octet-stream"})
+            assert upload.ok, upload.text()
+        return library / name
+
+    yield create
+    for library_id in created:
+        # A test that deleted its library gets "not found" here, which is fine
+        page.request.delete(f"/api/v1/libraries/{library_id}?files=true", headers=API_HEADERS)
+
+
+def ask_to_delete_file(page, name):
+    entry(page, name).get_by_role("button", name=f"Delete file: {name}").click()
+    return confirmation(page, "Delete file?")
+
+
+def delete_button(dialog):
+    return dialog.get_by_role("button", name="Delete file", exact=True)
+
+
+def theme_colour(page, name):
+    return page.evaluate("""name => {
+        const probe = document.body.appendChild(document.createElement('i'));
+        probe.style.color = `var(${name})`;
+        const colour = getComputedStyle(probe).color;
+        probe.remove();
+        return colour;
+    }""", name)
+
+
+def expect_right_of_cancel(dialog, red):
+    cancel = cancel_button(dialog).bounding_box()
+    assert red.bounding_box()["x"] >= cancel["x"] + cancel["width"]
+
+
+def test_delete_asks_in_a_dialog_of_the_app_that_names_the_file(page, scrap_library):
+    scrap_library("Scrap ask", "ask.stl")
+    open_folder(page, "Scrap ask")
+
+    dialog = ask_to_delete_file(page, "ask.stl")
+
+    expect(dialog).to_contain_text("Permanently delete “ask.stl” from disk?")
+    expect(cancel_button(dialog)).to_be_focused()
+    expect_right_of_cancel(dialog, delete_button(dialog))
+    assert background(delete_button(dialog)) == theme_colour(page, "--bad")
+
+
+def test_confirmed_delete_removes_the_file(page, scrap_library):
+    folder = scrap_library("Scrap confirm", "gone.stl")
+    open_folder(page, "Scrap confirm")
+
+    delete_button(ask_to_delete_file(page, "gone.stl")).click()
+
+    expect(entry(page, "gone.stl")).to_have_count(0)
+    assert not (folder / "gone.stl").exists()
+
+
+@pytest.mark.parametrize("way", ["button", "escape"])
+def test_cancelled_delete_keeps_the_file_and_returns_the_focus(page, scrap_library, way):
+    folder = scrap_library(f"Scrap cancel {way}", "keep.stl")
+    open_folder(page, f"Scrap cancel {way}")
+    deletions = recorded_deletions(page)
+    dialog = ask_to_delete_file(page, "keep.stl")
+
+    if way == "button":
+        cancel_button(dialog).click()
+    else:
+        page.keyboard.press("Escape")
+
+    expect(page.locator("dialog")).to_have_count(0)
+    expect(entry(page, "keep.stl").get_by_role("button", name="Delete file: keep.stl")).to_be_focused()
     page.reload()
-    expect(entry(page, "keep-me.stl")).to_be_visible()
+    expect(entry(page, "keep.stl")).to_be_visible()
     assert not deletions
-    assert (library / "Workshop/Sorting/keep-me.stl").is_file()
+    assert (folder / "keep.stl").is_file()
+
+
+def test_click_outside_the_dialog_deletes_nothing_and_leaves_it_open(page, scrap_library):
+    scrap_library("Scrap outside", "keep.stl")
+    open_folder(page, "Scrap outside")
+    deletions = recorded_deletions(page)
+    dialog = ask_to_delete_file(page, "keep.stl")
+
+    page.mouse.click(5, 5)
+    page.wait_for_timeout(200)
+
+    expect(dialog).to_be_visible()
+    assert not deletions
+
+
+def ask_to_delete_library(page, name):
+    open_folder(page, name)
+    page.get_by_role("main").get_by_role("button", name="Delete library and files").click()
+    return confirmation(page, "Delete library and files?")
+
+
+def library_name_field(dialog):
+    return dialog.get_by_label("Type the library name to confirm:")
+
+
+def delete_library_button(dialog):
+    return dialog.get_by_role("button", name="Delete library and files")
+
+
+@pytest.mark.parametrize("typed, accepted", [("", False), ("Scrap typed nam", False), ("scrap typed name", False),
+                                             ("Scrap typed name", True), ("  Scrap typed name  ", True)])
+def test_deleting_a_library_needs_its_name(page, scrap_library, typed, accepted):
+    scrap_library("Scrap typed name", "inside.stl")
+    dialog = ask_to_delete_library(page, "Scrap typed name")
+    expect(library_name_field(dialog)).to_be_focused()
+    expect(dialog).to_contain_text("Permanently delete “Scrap typed name” and all files in it (1) from disk?")
+
+    library_name_field(dialog).fill(typed)
+
+    expect(delete_library_button(dialog)).to_be_enabled(enabled=accepted)
+
+
+def test_enter_deletes_a_library_only_with_the_right_name(page, scrap_library):
+    folder = scrap_library("Scrap enter", "inside.stl")
+    dialog = ask_to_delete_library(page, "Scrap enter")
+    deletions = recorded_deletions(page)
+    library_name_field(dialog).fill("Scrap")
+    library_name_field(dialog).press("Enter")
+    expect(dialog).to_be_visible()
+    assert not deletions
+
+    library_name_field(dialog).fill("Scrap enter")
+    library_name_field(dialog).press("Enter")
+
+    expect(heading(page, "Libraries")).to_be_visible()
+    expect(entry(page, "Scrap enter")).to_have_count(0)
+    assert not folder.exists()
+
+
+def refuse_deletions(page):
+    def refuse(route):
+        if route.request.method != "DELETE":
+            return route.continue_()
+        route.fulfill(status=409, json={"detail": "loeschen_unvollstaendig"})
+
+    page.route(re.compile(r"/api/v1/(files|libraries)/\d+"), refuse)
+
+
+REFUSED = "Not everything could be deleted. Check the permissions on the server."
+
+
+def test_refused_file_deletion_shows_the_error_and_keeps_the_file(page, scrap_library):
+    scrap_library("Scrap refused file", "stays.stl")
+    open_folder(page, "Scrap refused file")
+    refuse_deletions(page)
+
+    delete_button(ask_to_delete_file(page, "stays.stl")).click()
+
+    expect(page.get_by_text(REFUSED)).to_be_visible()
+    expect(entry(page, "stays.stl")).to_be_visible()
+
+
+def test_refused_library_deletion_shows_the_error_and_keeps_the_library(page, scrap_library):
+    scrap_library("Scrap refused library")
+    dialog = ask_to_delete_library(page, "Scrap refused library")
+    refuse_deletions(page)
+    library_name_field(dialog).fill("Scrap refused library")
+
+    delete_library_button(dialog).click()
+
+    expect(page.get_by_text(REFUSED)).to_be_visible()
+    expect(heading(page, "Scrap refused library")).to_be_visible()
+
+
+def open_large_view(page, folder, file):
+    open_folder(page, folder)
+    open_entry(page, file)
+    view = page.get_by_role("dialog", name=file, exact=True)
+    expect(view).to_be_visible()
+    return view
+
+
+@pytest.mark.parametrize("button, title", [("Delete file", "Delete file?"), ("Move", "Move “first.stl”")])
+def test_escape_in_a_dialog_above_the_large_view_closes_only_the_dialog(page, scrap_library, button, title):
+    scrap_library(f"Scrap escape {button}", "first.stl", "second.stl")
+    view = open_large_view(page, f"Scrap escape {button}", "first.stl")
+    opener = view.get_by_role("button", name=re.compile(f"^{button}"))
+    dialog = confirmation(page, title)
+
+    def open_dialog():
+        opener.click()
+        expect(dialog).to_be_visible()
+        if button == "Move":
+            # The move button of the dialog is disabled until a target is picked
+            dialog.get_by_label("Move to").select_option("lib")
+
+    open_dialog()
+    elements = dialog.locator("select, input, button")
+    count = elements.count()
+    assert count >= 2
+    cancel_button(dialog).click()
+
+    for index in range(count):
+        open_dialog()
+        elements.nth(index).focus()
+        expect(elements.nth(index)).to_be_focused()
+
+        page.keyboard.press("Escape")
+
+        expect(dialog).to_have_count(0)
+        expect(view).to_be_visible()
+
+    page.keyboard.press("Escape")
+    expect(page.get_by_role("dialog")).to_have_count(0)
+
+
+def test_arrow_keys_in_a_dialog_do_not_step_the_large_view(page, scrap_library):
+    scrap_library("Scrap arrows", "first.stl", "second.stl")
+    view = open_large_view(page, "Scrap arrows", "first.stl")
+    view.get_by_role("button", name=re.compile("^Delete file")).click()
+    expect(cancel_button(confirmation(page, "Delete file?"))).to_be_focused()
+
+    page.keyboard.press("ArrowRight")
+
+    expect(view).to_be_visible()
+
+
+def test_escape_leaves_the_menu_alone_while_a_dialog_is_open(page):
+    page.goto("/")
+    button = menu_button(page)
+    button.click()
+    # A dialog that takes no focus, so that nothing but the Escape key could close the menu
+    page.evaluate("document.body.appendChild(document.createElement('dialog')).setAttribute('open', '')")
+
+    page.keyboard.press("Escape")
+
+    expect(button).to_have_attribute("aria-expanded", "true")
+
+
+def test_browser_back_cancels_the_open_confirmation(page, scrap_library):
+    folder = scrap_library("Scrap back", "keep.stl")
+    open_folder(page, "Scrap back")
+    deletions = recorded_deletions(page)
+    expect(ask_to_delete_file(page, "keep.stl")).to_be_visible()
+
+    page.go_back()
+
+    expect(heading(page, "Libraries")).to_be_visible()
+    expect(page.locator("dialog")).to_have_count(0)
+    assert not deletions
+    assert (folder / "keep.stl").is_file()
+
+
+@pytest.mark.parametrize("event", ["hashchange", "popstate"])
+def test_each_navigation_event_cancels_the_open_confirmation(page, scrap_library, event):
+    scrap_library(f"Scrap {event}", "keep.stl")
+    open_folder(page, f"Scrap {event}")
+    deletions = recorded_deletions(page)
+    expect(ask_to_delete_file(page, "keep.stl")).to_be_visible()
+
+    page.evaluate("name => dispatchEvent(new Event(name))", event)
+
+    expect(page.locator("dialog")).to_have_count(0)
+    assert not deletions
+
+
+def settings_row(page, name):
+    return page.locator(".item").filter(has=page.get_by_text(name, exact=True))
+
+
+def library_row(page, name):
+    return page.locator("details.lib").filter(has=page.get_by_text(name, exact=True))
+
+
+def open_library_row(page, name):
+    row = library_row(page, name)
+    if row.get_attribute("open") is None:
+        row.locator("summary").click()
+    return row
+
+
+def expect_removal_only_after_confirming(page, row, button, title, question):
+    deletions = recorded_deletions(page)
+    row().get_by_role("button", name=button, exact=True).click()
+    dialog = confirmation(page, title)
+    expect(dialog).to_contain_text(question)
+    cancel_button(dialog).click()
+    expect(dialog).to_have_count(0)
+    assert not deletions
+
+    row().get_by_role("button", name=button, exact=True).click()
+    with page.expect_response(lambda r: r.request.method == "DELETE" and r.ok):
+        dialog.get_by_role("button", name=button, exact=True).click()
+
+    expect(dialog).to_have_count(0)
+
+
+def test_revoking_a_token_asks_in_the_dialog(page):
+    api_post(page, "/tokens", {"name": "Old phone", "scope": "lesen", "days": None})
+    page.goto("/#/einstellungen/api")
+
+    expect_removal_only_after_confirming(page, lambda: settings_row(page, "Old phone"), "Revoke", "Revoke token?",
+                                         "Revoke token “Old phone”?")
+
+    expect(settings_row(page, "Old phone")).to_have_count(0)
+
+
+def test_removing_a_user_asks_in_the_dialog(page):
+    api_post(page, "/users", {"name": "Guest", "password": "throwaway-guest-password", "role": "leser"})
+    page.goto("/#/einstellungen/benutzer")
+
+    expect_removal_only_after_confirming(page, lambda: settings_row(page, "Guest"), "Remove", "Remove user?",
+                                         "Permanently remove user “Guest”")
+
+    expect(settings_row(page, "Guest")).to_have_count(0)
+
+
+def test_removing_a_library_asks_in_the_dialog_and_keeps_the_files(page, scrap_library):
+    folder = scrap_library("Scrap remove", "stays.stl")
+    page.goto("/#/einstellungen/bibliotheken")
+
+    expect_removal_only_after_confirming(page, lambda: open_library_row(page, "Scrap remove"), "Remove",
+                                         "Remove library?", "Remove library “Scrap remove” from STL-Copilot?")
+
+    expect(library_row(page, "Scrap remove")).to_have_count(0)
+    assert (folder / "stays.stl").is_file()
+
+
+def test_only_the_unsaved_description_uses_the_dialogs_of_the_browser():
+    script = (APP_DIR / "app/static/app.js").read_text()
+
+    assert re.findall(r"\bconfirm\(([^)]*\))", script) == ["t('unsaved')"] * 2
+    assert not re.search(r"\bprompt\(", script)
+
+
+def expect_dialog_fits(page):
+    dialog = page.locator("dialog[open]")
+    assert dialog.evaluate("element => element.scrollWidth - element.clientWidth") <= 0
+    box = dialog.bounding_box()
+    assert box["x"] >= 0 and box["x"] + box["width"] <= NARROW_PHONE["width"]
+    # The buttons by their place, so that this works in both languages
+    cancel, red = [button.bounding_box() for button in dialog.locator("button").all()]
+    assert red["x"] >= cancel["x"] + cancel["width"]
+    assert red["x"] + red["width"] <= box["x"] + box["width"]
+
+
+@pytest.mark.parametrize("language", ["de", "en"])
+def test_dialogs_fit_a_narrow_phone(new_page, signed_in_state, scrap_library, language):
+    long_file = "a" * 116 + ".stl"
+    long_library = f"Scrap narrow {language} " + "b" * 60
+    scrap_library(long_library, long_file)
+    page = new_page(storage_state=signed_in_state, viewport=NARROW_PHONE)
+    page.request.patch("/api/v1/me/prefs", data={"lang": language}, headers=API_HEADERS)
+    try:
+        page.goto("/")
+        page.locator(".card-link", has_text=long_library).click()
+        page.locator("main .head .title button").last.click()
+        expect(page.locator("dialog[open]")).to_be_visible()
+        expect_dialog_fits(page)
+        page.locator("dialog[open] button").first.click()
+
+        page.locator(".card-tools .icon-btn").last.click()
+        expect(page.locator("dialog[open]")).to_contain_text(long_file)
+        expect_dialog_fits(page)
+    finally:
+        page.request.patch("/api/v1/me/prefs", data={"lang": "auto"}, headers=API_HEADERS)
 
 
 def test_phone_tree_opens_and_closes_with_its_button(new_page, signed_in_state):
