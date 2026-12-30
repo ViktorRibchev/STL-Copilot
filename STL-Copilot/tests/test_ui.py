@@ -19,6 +19,7 @@ USER = "tester"
 PASSWORD = "throwaway-test-password"
 STARTUP_SECONDS = 30
 ACTION_TIMEOUT_MS = 10_000
+LOADING_BAR_DELAY_MS = 150  # from the requirement, so deliberately not read from the app
 APP_NAME = "STL-Copilot"
 # The request for one folder; the list of the libraries has no number
 FOLDER_REQUEST = re.compile(r"/api/v1/folders/\d+\?")
@@ -578,15 +579,26 @@ def test_page_that_arrives_after_the_session_expired_leaves_the_title_alone(page
     expect(page).to_have_title(APP_NAME)
 
 
+def pause_clock(page):
+    """Stops the page's timers, so that only run_for moves them; pausing needs a time still to come."""
+    page.clock.pause_at(page.evaluate("Date.now()") / 1000 + 1)
+
+
 def test_slow_page_shows_the_loading_bar_until_it_arrives(page):
+    page.clock.install()
     page.goto("/")
     expect(heading(page, "Libraries")).to_be_visible()
     held = hold_folder_requests(page)
+    pause_clock(page)
 
     open_entry(page, "Workshop")
 
+    wait_for_requests(page, held, 1)
     main = page.get_by_role("main")
     expect(main).to_have_attribute("aria-busy", "true")
+    page.clock.run_for(LOADING_BAR_DELAY_MS - 1)
+    expect(load_bar(page)).to_be_hidden()
+    page.clock.run_for(1)
     expect(load_bar(page)).to_be_visible()
     bar, content = load_bar(page).bounding_box(), page.locator(".content").bounding_box()
     assert (bar["height"], bar["y"], bar["width"]) == (2, content["y"], content["width"])
