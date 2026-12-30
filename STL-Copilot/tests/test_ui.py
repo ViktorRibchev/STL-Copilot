@@ -474,18 +474,30 @@ def rename_library(page, name, new_name):
     assert response.ok, response.text()
 
 
-def test_an_empty_input_never_confirms_a_library_named_with_spaces(page, scrap_library):
-    scrap_library("Scrap spaces")
-    open_folder(page, "Scrap spaces")
-    rename_library(page, "Scrap spaces", "   ")
+def ask_to_delete_renamed_library(page, scrap_library, name, new_name):
+    scrap_library(name)
+    open_folder(page, name)
+    rename_library(page, name, new_name)
     page.reload()
     page.get_by_role("main").get_by_role("button", name="Delete library and files").click()
-    dialog = confirmation(page, "Delete library and files?")
+    return confirmation(page, "Delete library and files?")
+
+
+def test_an_empty_input_never_confirms_a_library_named_with_spaces(page, scrap_library):
+    dialog = ask_to_delete_renamed_library(page, scrap_library, "Scrap spaces", "   ")
 
     for typed in ["x", "", "   "]:
         library_name_field(dialog).fill(typed)
 
         expect(delete_library_button(dialog)).to_be_disabled()
+
+
+def test_spaces_around_a_stored_library_name_need_not_be_typed(page, scrap_library):
+    dialog = ask_to_delete_renamed_library(page, scrap_library, "Scrap padded", "  Scrap padded  ")
+
+    library_name_field(dialog).fill("Scrap padded")
+
+    expect(delete_library_button(dialog)).to_be_enabled()
 
 
 def refuse_deletions(page):
