@@ -445,7 +445,7 @@ function placeByButton(popover, button) {
   popover.style.left = `${Math.max(0, Math.min(at.right, clientWidth) - popover.offsetWidth)}px`;
 }
 const openActionMenu = () => document.querySelector('.action-menu:popover-open');
-const actionMenuButton = menu => popover.previousElementSibling;
+const actionMenuButton = popover => popover.previousElementSibling;
 // A scroll event can arrive late, for the scroll that brought the button into view before the click; then nothing moved
 function closeActionMenuWhenItsButtonMoves() {
   const popover = openActionMenu();
