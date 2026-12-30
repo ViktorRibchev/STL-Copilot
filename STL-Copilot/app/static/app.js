@@ -6,6 +6,7 @@ const MAIL = 'ossilampe.copilot@gmail.com', MAIL_SUBJECT = 'email von STL-Copilo
 const GITHUB = 'https://github.com/ossilampe', PROJECT = 'https://github.com/ossilampe/Docker/tree/main/STL-Copilot', PROJECT_WINDOWS = 'https://github.com/ossilampe/Windows/tree/main/STL-Copilot';
 const DEFAULTS = { theme: 'system', accent: '#f28c1e', modelColor: '#f28c1e', lang: 'auto', view: 'kacheln', cardSize: 250, previews: '3d', spin: 'zeigen', perPage: 48, slicer: 'bambu', sort: 'name' };
 const SLICERS = { bambu: 'Bambu Studio', orca: 'OrcaSlicer' };
+const APP_NAME = 'STL-Copilot', LOADING_BAR_DELAY_MS = 150;
 const app = document.getElementById('app');
 let me = null, prefs = { ...DEFAULTS }, version = '', desktop = false, dirtyEditor = false;
 
@@ -76,6 +77,11 @@ const date = s => s ? new Date(s * 1000).toLocaleDateString(getLang(), { day: '2
 const dateTime = s => s ? new Date(s * 1000).toLocaleString(getLang(), { dateStyle: 'short', timeStyle: 'short' }) : '';
 const typeName = e => e.is_dir ? t('folder') : (e.ext.slice(1) || '?').toUpperCase();
 const go = hash => { location.hash = hash; };
+const currentHash = () => location.hash || '#/';
+// The heading of the page below the large view; empty means that the tab shows only the name of the app
+let pageHeading = '';
+function updateTitle() { const name = viewer ? viewer.files[viewer.index].name : pageHeading; document.title = name ? `${name} · ${APP_NAME}` : APP_NAME; }
+function setPageHeading(heading) { pageHeading = heading; updateTitle(); }
 
 function applyPrefs() {
   setLang(prefs.lang);
@@ -97,6 +103,7 @@ function setPref(key, value) {
 // ------------------------------------------------------------ Start und Anmeldung
 async function start() {
   clearCards(); closeViewer(true);
+  run++; setPageHeading('');
   let st;
   try { st = await api('/status'); } catch (e) { app.replaceChildren(h('main', { class: 'gate' }, h('p', null, e.message))); return; }
   version = st.version; desktop = !!st.desktop; setDesktop(desktop);
@@ -155,30 +162,55 @@ function newPassword() {
 function field(label, input, hint) { return h('label', { class: 'field' }, h('span', null, label), input, hint && h('small', { class: 'muted' }, hint)); }
 
 // ------------------------------------------------------------ Rahmen
-let main, treeBox, kpis, scanLine;
+let main, treeBox, treeButton, menuButton, menu, kpis, scanLine, loadBar, barTimer;
 function shell() {
-  const q = h('input', { type: 'search', placeholder: t('search'), 'aria-label': t('search') });
+  const q = h('input', { type: 'search', placeholder: t('search'), 'aria-label': t('search'), 'aria-keyshortcuts': '/' });
   let timer; q.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => { const v = q.value.trim(); if (v) go('#/liste?q=' + encodeURIComponent(v)); else if (location.hash.includes('q=')) go('#/'); }, 300); });
   const items = [['settings', '#/einstellungen/darstellung'], ...(me.role === 'admin' ? [['update', '#/update']] : []), ['help', '#/hilfe'], ['support', '#/spenden'], ['developer', '#/entwickler']];
-  const pop = h('div', { class: 'popover', hidden: true }, h('div', { class: 'who' }, desktop ? h('span', { class: 'muted' }, t('this_pc')) : [h('strong', null, me.name), h('span', { class: 'muted' }, t(me.role))]),
+  menu = h('div', { class: 'popover', id: 'account-menu', hidden: true }, h('div', { class: 'who' }, desktop ? h('span', { class: 'muted' }, t('this_pc')) : [h('strong', null, me.name), h('span', { class: 'muted' }, t(me.role))]),
     items.map(([k, u]) => h('a', { href: u, class: 'm-' + k }, t(k))), !desktop && h('button', { type: 'button', onclick: guard(async () => { await api('/logout', { method: 'POST' }); me = null; location.hash = ''; start(); }) }, t('logout')));
-  const menuBtn = h('button', { type: 'button', class: 'btn', 'aria-haspopup': 'true', onclick: e => { e.stopPropagation(); pop.hidden = !pop.hidden; } }, icon('menu'), h('span', { class: 'wide' }, t('menu')));
-  document.addEventListener('click', () => { pop.hidden = true; });
+  // Safari does not focus a clicked button, and Escape and leaving the menu depend on the focus
+  menuButton = h('button', { type: 'button', class: 'btn', 'aria-haspopup': 'true', 'aria-label': t('menu'), 'aria-expanded': 'false', 'aria-controls': menu.id, onclick: e => { e.stopPropagation(); menuButton.focus(); setMenuOpen(menu.hidden); } }, icon('menu'), h('span', { class: 'wide' }, t('menu')));
   const side = h('aside', { class: 'side', id: 'side' });
   treeBox = h('div', { class: 'tree' });
   side.append(h('nav', { 'aria-label': t('libraries') }, h('a', { class: 'side-link', href: '#/' }, icon('home'), t('overview')), h('a', { class: 'side-link', href: '#/liste?projects=1' }, icon('mesh'), t('projects')), h('a', { class: 'side-link', href: '#/liste?favorites=1' }, icon('star'), t('favorites')), h('h2', null, t('libraries')), treeBox));
-  side.addEventListener('click', e => { if (e.target.closest('a')) document.body.classList.remove('side-open'); });
+  side.addEventListener('click', e => { if (e.target.closest('a')) setTreeOpen(false); });
+  treeButton = iconBtn('tree', t('libraries'), () => toggleTree(side), 'only-narrow');
+  treeButton.setAttribute('aria-controls', side.id); setTreeOpen(false);
+  loadBar = h('div', { class: 'loadbar', hidden: true });
   main = h('main', { id: 'main', tabIndex: -1 }); kpis = h('div', { class: 'kpis', role: 'group', 'aria-label': t('filter') }); scanLine = h('div', { class: 'scanline', hidden: true });
-  app.replaceChildren(h('header', { class: 'bar' }, iconBtn('tree', t('libraries'), () => document.body.classList.toggle('side-open'), 'only-narrow'),
+  app.replaceChildren(h('button', { type: 'button', class: 'btn skip', onclick: () => main.focus() }, t('skip')), h('header', { class: 'bar' }, treeButton,
     h('a', { class: 'brand', href: '#/' }, h('img', { src: 'logo-klein.svg', alt: '', width: 32, height: 32 }), h('span', { class: 'wide' }, 'STL-Copilot')),
     h('div', { class: 'search' }, icon('search'), q),
     h('a', { class: 'btn ghost wide', href: '#/spenden' }, icon('heart'), t('support')),
     canManage() && iconBtn('upload', t('upload'), () => { const pick = h('input', { type: 'file', multiple: true, onchange: () => guard(uploadDialog)([...pick.files]) }); pick.click(); }),
     me.can_write && iconBtn('refresh', t('scan'), guard(async () => { await api('/scan', { method: 'POST' }); setTimeout(() => watchScan(true), 300); })),
-    h('div', { class: 'menu' }, menuBtn, pop)),
-  h('div', { class: 'body' }, side, h('div', { class: 'shade', onclick: () => document.body.classList.remove('side-open') }), h('div', { class: 'content' }, scanLine, kpis, main)));
+    h('div', { class: 'menu', onfocusout: closeMenuWhenFocusLeaves }, menuButton, menu)),
+  h('div', { class: 'body' }, side, h('div', { class: 'shade', onclick: () => setTreeOpen(false) }), h('div', { class: 'content' }, loadBar, scanLine, kpis, main)));
   shell.q = q; loadTree(); loadStats(); watchScan();
 }
+function setMenuOpen(open) { menu.hidden = !open; menuButton.setAttribute('aria-expanded', String(open)); }
+// No new target means a click: Safari does not focus a clicked menu link, and closing here would swallow that click
+function closeMenuWhenFocusLeaves(e) { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setMenuOpen(false); }
+function setTreeOpen(open) { document.body.classList.toggle('side-open', open); treeButton.setAttribute('aria-expanded', String(open)); }
+// The open tree covers its button, so the focus goes into the tree
+function toggleTree(side) {
+  const open = !document.body.classList.contains('side-open');
+  setTreeOpen(open); if (open) side.querySelector('a').focus();
+}
+const isTypingTarget = el => !!el.closest?.('textarea, select, input:not([type=checkbox], [type=radio], [type=range], [type=color]), [contenteditable]');
+function focusSearchOnSlash(e) {
+  if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || !shell.q?.isConnected || viewer || isTypingTarget(e.target) || document.querySelector('dialog[open]')) return;
+  e.preventDefault(); shell.q.focus();
+}
+function closeOnEscape(e) {
+  if (e.key !== 'Escape' || !menu?.isConnected) return;
+  if (!menu.hidden) { setMenuOpen(false); menuButton.focus(); }
+  else if (document.body.classList.contains('side-open')) { setTreeOpen(false); treeButton.focus(); }
+}
+document.addEventListener('click', () => { if (menu) setMenuOpen(false); });
+addEventListener('keydown', focusSearchOnSlash);
+addEventListener('keydown', closeOnEscape);
 
 // ------------------------------------------------------------ Hochladen: Dateien ins Fenster ziehen, in einen Ordner oder als neue Bibliothek
 const canManage = () => me?.role === 'admin' && !desktop;
@@ -230,7 +262,7 @@ async function loadTree() {
     return h('ul', null, rows.map(r => {
       const li = h('li', null);
       const tog = h('button', { type: 'button', class: 'twist', 'aria-expanded': 'false', 'aria-label': r.name, onclick: guard(async () => {
-        const old = li.querySelector(':scope > ul'); tog.setAttribute('aria-expanded', String(!old)); if (old) old.remove(); else li.append(await branch(r.id));
+        const old = li.querySelector(':scope > ul'); tog.setAttribute('aria-expanded', String(!old)); if (old) old.remove(); else { li.append(await branch(r.id)); markTree(); }
       }) }, icon('right'));
       li.append(h('div', { class: 'node' }, r.more ? tog : h('span', { class: 'twist' }), h('a', { href: '#/o/' + r.id, 'data-id': String(r.id) }, h('span', null, r.name), r.models ? h('small', null, nf(r.models)) : '')));
       return li;
@@ -238,7 +270,12 @@ async function loadTree() {
   };
   try { treeBox.replaceChildren(await branch()); markTree(); } catch { /* Meldung kommt schon von der Hauptansicht */ }
 }
-function markTree() { const id = location.hash.match(/^#\/o\/(\d+)/)?.[1]; treeBox?.querySelectorAll('a').forEach(a => a.classList.toggle('on', a.dataset.id === id)); }
+function markTree() { const id = location.hash.match(/^#\/o\/(\d+)/)?.[1]; treeBox?.querySelectorAll('a').forEach(a => markCurrent(a, a.dataset.id === id)); }
+function markCurrent(link, current) {
+  link.classList.toggle('on', current);
+  if (current) link.setAttribute('aria-current', 'page'); else link.removeAttribute('aria-current');
+}
+const markByAddress = links => links?.forEach(a => markCurrent(a, a.getAttribute('href') === currentHash()));
 const KPI = [['ext', '.stl', 'STL'], ['ext', '.3mf', '3MF'], ['ext', '.step,.stp', 'STEP'], ['ext', '.obj', 'OBJ'], ['ext', '.glb', 'GLB'], ['kind', 'gcode'], ['kind', 'image'], ['kind', 'pdf'], ['kind', 'markdown'], ['kind', 'text'], ['kind', 'video'], ['kind', 'audio'], ['kind', 'archive'], ['kind', 'cad'], ['kind', 'other']];
 async function loadStats() {
   let s; try { s = await api('/stats'); } catch { return; }
@@ -247,7 +284,7 @@ async function loadStats() {
     ...KPI.map(([f, v, label]) => { const n = v.split(',').reduce((a, x) => a + (s[f][x] || 0), 0); return n ? chip(`#/liste?${f}=${v}`, label || t(v), n) : ''; }));
   markKpi();
 }
-function markKpi() { kpis?.querySelectorAll('a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === location.hash)); }
+function markKpi() { markByAddress(kpis?.querySelectorAll('a')); }
 let scanTimer;
 async function watchScan(started) {
   clearTimeout(scanTimer); let s; try { s = await api('/scan'); } catch { return; }
@@ -502,12 +539,13 @@ let placeTimer; addEventListener('scroll', () => { clearTimeout(placeTimer); pla
 addEventListener('click', e => { clearTimeout(placeTimer); keepPlace(); viaTrail = !!e.target.closest?.('.crumbs a'); }, true);
 async function route() {
   if (!me) return;
-  const hash = location.hash || '#/';
+  const hash = currentHash();
   if (dirtyEditor && hash !== lastHash && !confirm(t('unsaved'))) { history.replaceState(null, '', lastHash); return; }
   const same = hash === lastHash, y = history.state?.y ?? (viaTrail ? places.get(hash) : 0) ?? 0; dirtyEditor = viaTrail = settled = false; lastHash = hash;
   const id = ++run, [path, query] = hash.slice(1).split('?'), p = path.split('/').filter(Boolean), params = new URLSearchParams(query);
   if (shell.q && document.activeElement !== shell.q) shell.q.value = params.get('q') || '';
-  markTree(); markKpi();
+  markTree(); markKpi(); markByAddress(document.querySelectorAll('.side-link'));
+  setBusy(true);
   kpis.hidden = ['einstellungen', 'hilfe', 'spenden', 'entwickler', 'update'].includes(p[0]);
   try {
     let page;
@@ -521,7 +559,20 @@ async function route() {
     else page = await homePage();
     if (id !== run) return clearCards(page);
     clearCards(main); const stay = scrollY; main.replaceChildren(page); scrollTo(0, same ? stay : y); settled = true;
-  } catch (e) { if (id === run) { clearCards(main); main.replaceChildren(h('p', { class: 'empty' }, e.message)); } }
+    setPageHeading(p.length ? main.querySelector('h1')?.textContent ?? '' : '');
+  } catch (e) { if (id === run) { clearCards(main); main.replaceChildren(failureNotice(e.message)); setPageHeading(''); } }
+  finally { if (id === run) setBusy(false); }
+}
+// The bar waits a moment, so that a quick page shows nothing
+function setBusy(busy) {
+  if (main.hasAttribute('aria-busy') === busy) return;
+  clearTimeout(barTimer);
+  if (busy) { main.setAttribute('aria-busy', 'true'); barTimer = setTimeout(() => { loadBar.hidden = false; }, LOADING_BAR_DELAY_MS); }
+  else { main.removeAttribute('aria-busy'); loadBar.hidden = true; }
+}
+function failureNotice(message) {
+  return h('div', { class: 'empty' }, h('p', null, message), h('div', { class: 'failure-actions' },
+    h('button', { type: 'button', class: 'btn primary', onclick: () => route() }, t('retry')), h('a', { class: 'btn', href: '#/' }, t('to_overview'))));
 }
 addEventListener('hashchange', () => { if (viewer) closeViewer(true); route(); });
 addEventListener('beforeunload', e => { if (dirtyEditor) e.preventDefault(); });
@@ -598,7 +649,7 @@ function openViewer(files, index) {
   viewer = { dlg, files, index, last }; history.pushState({ viewer: true }, ''); showFile(); dlg.focus();
 }
 function closeViewer(fromHistory) {
-  if (!viewer) return; const v = viewer; viewer = null; v.stage?.dispose(); v.dlg.remove(); document.body.classList.remove('locked'); v.last?.focus?.({ preventScroll: true });
+  if (!viewer) return; const v = viewer; viewer = null; updateTitle(); v.stage?.dispose(); v.dlg.remove(); document.body.classList.remove('locked'); v.last?.focus?.({ preventScroll: true });
   if (!fromHistory && history.state?.viewer) history.back();
 }
 addEventListener('popstate', () => { if (viewer) closeViewer(true); });
@@ -613,7 +664,7 @@ function showFile() {
   const pane = h('div', { class: 'pane' }), tools = h('div', { class: 'pane-tools' }), info = h('dl', { class: 'info' }), print = h('section', { class: 'print-info' }), origin = h('section', { class: 'origin' });
   const fact = (k, val) => info.append(h('dt', null, t(k)), h('dd', null, val));
   fact('type', typeName(e)); fact('size', bytes(e.size)); fact('changed', dateTime(e.mtime)); if (e.rel.includes('/')) fact('path', e.rel.slice(0, e.rel.lastIndexOf('/')));
-  v.dlg.setAttribute('aria-label', e.name);
+  v.dlg.setAttribute('aria-label', e.name); updateTitle();
   v.dlg.replaceChildren(h('div', { class: 'pane-wrap' }, pane, tools, v.index > 0 && iconBtn('left', t('prev'), () => step(-1), 'nav-prev'), v.index < v.files.length - 1 && iconBtn('right', t('next'), () => step(1), 'nav-next')),
     h('aside', { class: 'about' }, h('div', { class: 'about-top' }, starBtn(e), iconBtn('close', t('close'), () => closeViewer())), h('h2', null, e.name),
       h('div', { class: 'actions' }, slicersFor(e).map((s, i) => h('button', { type: 'button', class: 'btn' + (i ? '' : ' primary'), onclick: () => openSlicer(e, s) }, !i && icon('print'), t('open_in', SLICERS[s]))), downloadLink(e), onPhone && (e.kind === 'mesh' || e.kind === 'gcode') && h('p', { class: 'muted small' }, t('phone_hint')), h('a', { class: 'btn ghost', href: '#/o/' + e.parent, onclick: ev => { ev.preventDefault(); const to = '#/o/' + e.parent; closeViewer(true); history.replaceState(null, '', to); route(); } }, icon('folder'), t('open_folder')), moveBtn(e), deleteBtn(e)), print, info, origin));

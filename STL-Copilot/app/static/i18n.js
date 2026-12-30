@@ -2,6 +2,7 @@ const T = {
   search: ['Suchen in Namen und Beschreibungen', 'Search names and descriptions'],
   overview: ['Übersicht', 'Overview'], all: ['Alles', 'Everything'], projects: ['Projekte', 'Projects'],
   favorites: ['Favoriten', 'Favourites'], libraries: ['Bibliotheken', 'Libraries'], menu: ['Menü', 'Menu'],
+  skip: ['Zum Inhalt springen', 'Skip to content'], retry: ['Erneut versuchen', 'Try again'], to_overview: ['Zur Übersicht', 'Go to overview'],
   settings: ['Einstellungen', 'Settings'], help: ['Hilfe', 'Help'], support: ['Unterstützen', 'Support'],
   developer: ['Entwickler', 'Developer'], write_mail: ['E-Mail schreiben', 'Write an email'], logout: ['Abmelden', 'Sign out'],
   image: ['Bilder', 'Images'], pdf: ['PDF', 'PDF'], gcode: ['G-Code', 'G-code'], video: ['Videos', 'Videos'],
