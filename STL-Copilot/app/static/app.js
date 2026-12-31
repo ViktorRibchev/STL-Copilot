@@ -1052,11 +1052,20 @@ function closeViewer(fromHistory) {
 }
 addEventListener('popstate', () => { if (viewer) closeViewer(true); });
 addEventListener('keydown', e => {
+  if (!viewer || e.defaultPrevented || isDialogOpen()) return;
+  // Tab also runs while a menu is open, or it would leave the large view
+  if (e.key === 'Tab') return keepTabInside(e, viewer.dlg);
   // An open menu keeps the keys; closeOnEscape has closed it by now, and preventDefault tells that
-  if (!viewer || e.defaultPrevented || openActionMenu() || isDialogOpen() || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
+  if (openActionMenu() || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
   if (e.key === 'Escape') closeViewer(); else if (e.key === 'ArrowLeft') step(-1); else if (e.key === 'ArrowRight') step(1);
-  else if (e.key === 'Tab') { const f = [...viewer.dlg.querySelectorAll('button,a[href],select,input')].filter(x => x.offsetParent); const a = f[0], b = f.at(-1); if (e.shiftKey && (document.activeElement === a || document.activeElement === viewer.dlg)) { e.preventDefault(); b.focus(); } else if (!e.shiftKey && document.activeElement === b) { e.preventDefault(); a.focus(); } }
 });
+function keepTabInside(e, dlg) {
+  const stops = [...dlg.querySelectorAll('button,a[href],select,input,.scroll')].filter(isTabStop), first = stops[0], last = stops.at(-1);
+  if (e.shiftKey && (document.activeElement === first || document.activeElement === dlg)) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+}
+// The entries of a closed menu have no box. The browser also stops at a text that has to be scrolled
+const isTabStop = element => element.getClientRects().length > 0 && (!element.matches('.scroll') || element.scrollHeight > element.clientHeight);
 function step(d) { const n = viewer.index + d; if (n >= 0 && n < viewer.files.length) { viewer.index = n; showFile(); viewer.dlg.focus(); } }
 // The pressed button is drawn anew, or is gone at the end of the list
 function stepByButton(d, button) { step(d); (viewer.dlg.querySelector(button) || viewer.dlg).focus(); }
@@ -1113,7 +1122,7 @@ function showInFolder(e) {
   closeViewer(true); history.replaceState(null, '', folder); dropWaitingWord(folder); route();
 }
 // The place of the size of a model is there before the model is, so that nothing jumps
-const sizePlace = () => h('div', { class: 'big model-size' }, h('div', null, h('b', null, '\u00a0'), h('span', null, t('dims'))));
+const sizePlace = () => h('div', { class: 'big model-size' }, h('div', null, h('b', null, h('span', null, '\u00a0')), h('span', null, t('dims'))));
 async function showModel(e, { pane, tools, toolRow, size }, fact, alive, none) {
   const busy = h('div', { class: 'spinner', role: 'status', 'aria-label': t('loading') }); pane.append(busy);
   const url = `/api/v1/files/${e.id}/geometry?g=2&v=${e.mtime}`;
@@ -1122,7 +1131,7 @@ async function showModel(e, { pane, tools, toolRow, size }, fact, alive, none) {
     const data = await loadGeometry(url); if (!alive()) return data.geo.dispose();
     const s = viewer.stage = new Viewer(pane, { color: prefs.modelColor, dark: isDark() }); s.show(data); busy.remove();
     const m = data.meta, measures = m.size.map(x => nf(x, 1)).join(' × ') + ' mm';
-    if (size) size.querySelector('b').textContent = measures; else fact('area', measures);
+    if (size) size.querySelector('b span').textContent = measures; else fact('area', measures);
     const toggle = (label, on, fn) => { const b = h('button', { type: 'button', class: 'btn small', 'aria-pressed': String(on), onclick: () => { on = !on; b.setAttribute('aria-pressed', String(on)); fn(on); } }, label); return b; };
     toolRow.append(h('button', { type: 'button', class: 'btn small', onclick: () => s.reset() }, t('reset')), h('button', { type: 'button', class: 'btn small', onclick: () => s.reset(0, 1.5) }, t('top')), toggle(t('grid'), true, x => s.setGrid(x)));
     if (e.kind === 'gcode') {

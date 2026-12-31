@@ -34,7 +34,7 @@ NARROW_PHONE = {"width": 320, "height": 640}
 DOUBLE_CLICK_GUARD_MS = 500  # from the requirement, so deliberately not read from the app
 API_HEADERS = {"x-stl-copilot": "1"}
 # The user preferences are kept on the server, so every test starts from these
-START_PREFS = {"view": "kacheln", "welcomeOff": True, "previews": "aus"}
+START_PREFS = {"view": "kacheln", "welcomeOff": True, "previews": "aus", "lang": "auto"}
 TRIANGLE_STL = ("solid t\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 10 0 0\nvertex 0 10 0\n"
                 "endloop\nendfacet\nendsolid t\n")
 PROJECT_FILES = ["alpha.stl", "bravo.stl", "charlie.stl"]
@@ -3796,3 +3796,101 @@ def test_new_results_do_not_take_a_focus_that_was_moved(page, gadgets, control):
 
     expect_hits(page, WIDGET_HITS if control == "reset" else BOX_HITS)
     expect(elsewhere).to_be_focused()
+
+
+# More presses than the large view has stops, so that the loop goes all the way round
+TAB_PRESSES = 16
+IS_IN_LARGE_VIEW = "() => !!document.activeElement.closest('.viewer')"
+# A landscape phone and a small one, both so low that the buttons at the sides reach the slider
+SHORT_LANDSCAPES = [{"width": 844, "height": 390}, {"width": 640, "height": 320}]
+# Decimals make the longest value a printer of this size gets
+WIDE_STL = (TRIANGLE_STL.replace("vertex 10 0 0", "vertex 255.5 0 0")
+            .replace("vertex 0 10 0", "vertex 0 244.5 233.5"))
+
+
+@pytest.mark.parametrize("key", ["Tab", "Shift+Tab"])
+@pytest.mark.parametrize("menu_open", [True, False], ids=["menu", "no menu"])
+@pytest.mark.parametrize("role", ["leser", "bearbeiter"])
+def test_tab_stays_in_the_large_view(visitor_of, folder_of, role, menu_open, key):
+    folder_of("Scrap tab", {"notes.txt": "PETG\n" * 300})
+    page = visitor_of(role)
+    open_large_view(page, "Scrap tab", "notes.txt")
+    if menu_open:
+        view_more(page, "notes.txt").click()
+        expect(open_menu(page)).to_be_visible()
+    stops = set()
+
+    for _ in range(TAB_PRESSES):
+        page.keyboard.press(key)
+        assert page.evaluate(IS_IN_LARGE_VIEW)
+        stops.add(page.evaluate("() => document.activeElement.textContent"))
+
+    assert "Download" in stops
+    if menu_open:
+        expect(open_menu(page)).to_be_visible()
+        assert "Go to folder" in stops
+
+
+@pytest.mark.parametrize("viewport", [PHONE, SHORT_LANDSCAPES[0]], ids=["portrait", "landscape"])
+def test_on_a_phone_the_pdf_starts_below_close_and_star(sized_page, folder_of, viewport):
+    folder_of("Scrap pdf", {"sheet.pdf": b"%PDF-1.4\n"})
+    page = sized_page(viewport=viewport, has_touch=True, is_mobile=True)
+    view = open_large_view(page, "Scrap pdf", "sheet.pdf")
+
+    pdf, pane = box_of(view.locator(".pane iframe")), box_of(view.locator(".pane-wrap"))
+
+    for button in (view.locator(".about-top .close"), view.locator(".about-top .star")):
+        bounds = box_of(button)
+        assert pdf["y"] >= bounds["y"] + bounds["height"]
+    assert abs(pdf["y"] + pdf["height"] - (pane["y"] + pane["height"])) <= 1
+
+
+@pytest.mark.parametrize("viewport", SHORT_LANDSCAPES, ids=["844", "640"])
+def test_on_a_held_sideways_phone_the_slider_ends_change_the_layer(gl_page, folder_of, viewport):
+    folder_of("Scrap sideways", {"a.gcode": GCODE, "b.gcode": GCODE, "c.gcode": GCODE})
+    page = gl_page(viewport=viewport, has_touch=True, is_mobile=True)
+    open_large_view(page, "Scrap sideways", "a.gcode")
+    nav_button(page, "Next").click()
+    view = view_of(page, "b.gcode")
+    text, slider = view.locator(".layers output"), view.locator(".layers input")
+    expect(text).to_have_text("Layer 4 / 4 · 0.8 mm")
+    bounds = box_of(slider)
+    middle = bounds["y"] + bounds["height"] / 2
+
+    page.touchscreen.tap(bounds["x"] + 2, middle)
+    expect(text).to_have_text("Layer 1 / 4 · 0.2 mm")
+    page.touchscreen.tap(bounds["x"] + bounds["width"] - 2, middle)
+    expect(text).to_have_text("Layer 4 / 4 · 0.8 mm")
+
+    expect(view).to_be_visible()
+    for button in (nav_button(page, "Previous"), nav_button(page, "Next")):
+        assert not overlap(box_of(button), box_of(slider))
+    assert box_of(text)["y"] + box_of(text)["height"] <= box_of(slider)["y"]
+    for button in view.locator(".tool-row").get_by_role("button").all():
+        button.scroll_into_view_if_needed()
+        assert button.evaluate("""b => { const r = b.getBoundingClientRect();
+            return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === b; }""")
+
+
+@pytest.mark.parametrize("language", ["de", "en"])
+@pytest.mark.parametrize("width", [320, 360, 390, 1440])
+def test_a_wrapping_size_moves_nothing_when_it_arrives(gl_page, folder_of, width, language):
+    folder_of("Scrap wrap", {"wide.stl": WIDE_STL})
+    on_phone = width < 860
+    page = gl_page(viewport={"width": width, "height": 700 if on_phone else 900}, has_touch=on_phone,
+                   is_mobile=on_phone, **({"user_agent": IPHONE_AGENT} if on_phone else {}))
+    page.request.patch("/api/v1/me/prefs", data={"lang": language}, headers=API_HEADERS)
+    held = []
+    page.route(GEOMETRY_REQUEST, held.append)
+    open_folder(page, "Scrap wrap")
+    open_entry(page, "wide.stl")
+    wait_for_requests(page, held, 1)
+    facts = page.locator(".viewer .about-body > .info")
+    before = box_of(facts)
+
+    held[0].continue_()
+
+    expect(model_size(page)).to_have_text(re.compile("mm$"))
+    after = box_of(facts)
+    assert (after["x"], after["y"]) == (before["x"], before["y"])
+    assert model_size(page).evaluate("b => b.scrollWidth <= b.clientWidth")
