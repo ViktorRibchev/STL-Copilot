@@ -1958,3 +1958,19 @@ def test_an_empty_folder_still_says_so(page, scrap_library):
     open_folder(page, "Scrap empty")
 
     expect(page.get_by_text("This folder is empty.")).to_be_visible()
+
+
+@pytest.mark.parametrize("width", [1440, PHONE["width"]])
+def test_a_long_library_name_does_not_widen_the_settings(sized_page, scrap_library, width):
+    name = "Scrap" + "w" * 75
+    scrap_library(name)
+    page = sized_page(viewport={"width": width, "height": 900})
+    page.goto("/#/einstellungen/bibliotheken")
+    row = page.locator("details.item", has_text=name)
+    expect(row).to_be_visible()
+    expect_no_sideways_scroll(page)
+
+    row.locator("summary").click()
+
+    expect(row.get_by_label("Exclude (one rule")).to_be_visible()
+    expect_no_sideways_scroll(page)
