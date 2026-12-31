@@ -825,3 +825,62 @@ def test_move_and_folders(env, monkeypatch):
     assert len(find(c, q="lose")) == 2 and post(f"/entries/{lose}/move", folder=new).status_code == 200
     scanner.scan_all()
     assert sorted(x["rel"] for x in find(c, q="lose")) == ["Leer/Teile 1/lose.stl", "Teile 1/lose.stl"]
+
+
+def stats(c, **params):
+    response = c.get("/api/v1/stats", params=params)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+@pytest.fixture
+def stats_env(env):
+    """Two projects, one G-code file, and a star on a library, a project and a file."""
+    c, root, halter = env
+    (halter / "Platte.gcode").write_bytes(b"G1 X1")
+    other = halter.parent / "Stiftebecher"
+    other.mkdir()
+    (other / "becher.stl").write_bytes(stl(cube()))
+    scanner.scan_all()
+    library = next(x for x in c.get("/api/v1/folders").json() if x["name"] == "Werkstatt")
+    project = find(c, q="halter", projects=True)[0]["id"]
+    for eid in (library["id"], project, find(c, q="becher.stl")[0]["id"]):
+        assert c.put(f"/api/v1/favorites/{eid}", headers=H).status_code == 200
+    return c, project
+
+
+def test_stats_without_parameters_count_the_whole_collection(stats_env):
+    c, _ = stats_env
+    everything = stats(c)
+    assert (everything["ext"], everything["projects"]) == ({".gcode": 1, ".stl": 4}, 2)
+    assert (everything["kind"]["mesh"], everything["kind"]["gcode"]) == (4, 1)
+    # the starred library is not on the Favourites page, so it is not counted
+    assert everything["favorites"] == 2 == len(find(c, favorites=True))
+
+
+def test_stats_count_only_what_the_search_matches(stats_env):
+    c, project = stats_env
+    word = stats(c, q="becher")
+    assert (word["ext"], word["kind"], word["projects"], word["favorites"]) == ({".stl": 1}, {"mesh": 1}, 1, 1)
+    below = stats(c, under=project)
+    assert (below["ext"], below["projects"]) == ({".gcode": 1, ".stl": 3}, 0)
+    assert stats(c, favorites=True)["ext"] == {".stl": 1}
+    assert c.get("/api/v1/stats", params={"under": 999999}).status_code == 404
+
+
+def test_stats_of_a_filter_ignore_what_pressing_it_takes_away(stats_env):
+    c, _ = stats_env
+    everything = stats(c)
+    narrowed = stats(c, ext=".gcode", kind="gcode", projects=True, published=True)
+    assert (narrowed["ext"], narrowed["kind"]) == (everything["ext"], everything["kind"])
+    assert stats(c, ext=".gcode", kind="gcode")["projects"] == 2
+    assert stats(c, projects=True, published=True)["projects"] == 0
+    assert stats(c, projects=True, published=False)["projects"] == 2
+
+
+def test_stats_of_favorites_keep_the_chosen_type_and_projects(stats_env):
+    c, _ = stats_env
+    assert stats(c, ext=".stl")["favorites"] == 1
+    assert stats(c, kind="gcode")["favorites"] == 0
+    assert stats(c, projects=True)["favorites"] == 1
+    assert stats(c, projects=True, published=True)["favorites"] == 0

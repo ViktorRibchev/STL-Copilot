@@ -77,7 +77,7 @@ function bytes(n) { const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0; while (n
 const date = s => s ? new Date(s * 1000).toLocaleDateString(getLang(), { day: '2-digit', month: '2-digit', year: 'numeric' }) : '';
 const dateTime = s => s ? new Date(s * 1000).toLocaleString(getLang(), { dateStyle: 'short', timeStyle: 'short' }) : '';
 const typeName = e => e.is_dir ? t('folder') : (e.ext.slice(1) || '?').toUpperCase();
-const go = hash => { location.hash = hash; };
+const go = hash => { dropWaitingWord(hash); location.hash = hash; };
 const currentHash = () => location.hash || '#/';
 // The heading of the page below the large view; empty means that the tab shows only the name of the app
 let pageHeading = '';
@@ -103,7 +103,7 @@ function setPref(key, value) {
 
 // ------------------------------------------------------------ Start und Anmeldung
 async function start() {
-  clearCards(); closeViewer(true);
+  cancelWaitingSearch(); clearCards(); closeViewer(true);
   run++; setPageHeading('');
   let st;
   try { st = await api('/status'); } catch (e) { app.replaceChildren(h('main', { class: 'gate' }, h('p', null, e.message))); return; }
@@ -165,10 +165,11 @@ function field(label, input, hint) { return h('label', { class: 'field' }, h('sp
 // ------------------------------------------------------------ Rahmen
 let main, treeBox, treeButton, menuButton, menu, kpis, scanLine, loadBar, barTimer;
 function shell() {
-  const q = h('input', { type: 'search', placeholder: t('search'), 'aria-label': t('search'), 'aria-keyshortcuts': '/' });
-  let timer; q.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => { const v = q.value.trim(); if (v) go('#/liste?q=' + encodeURIComponent(v)); else if (location.hash.includes('q=')) go('#/'); }, 300); });
+  const q = h('input', { type: 'search', 'aria-label': t('search'), 'aria-keyshortcuts': '/', oninput: applySearchWordSoon });
+  const rescan = guard(async () => { await api('/scan', { method: 'POST' }); setTimeout(() => watchScan(true), 300); });
   const items = [['settings', '#/einstellungen/darstellung'], ...(me.role === 'admin' ? [['update', '#/update']] : []), ['help', '#/hilfe'], ['support', '#/spenden'], ['developer', '#/entwickler']];
   menu = h('div', { class: 'popover', id: 'account-menu', hidden: true }, h('div', { class: 'who' }, desktop ? h('span', { class: 'muted' }, t('this_pc')) : [h('strong', null, me.name), h('span', { class: 'muted' }, t(me.role))]),
+    me.can_write && h('button', { type: 'button', class: 'm-scan', onclick: () => { menuButton.focus(); rescan(); } }, t('scan')),
     items.map(([k, u]) => h('a', { href: u, class: 'm-' + k }, t(k))), !desktop && h('button', { type: 'button', onclick: guard(async () => { await api('/logout', { method: 'POST' }); me = null; location.hash = ''; start(); }) }, t('logout')));
   // Safari does not focus a clicked button, and Escape and leaving the menu depend on the focus
   menuButton = h('button', { type: 'button', class: 'btn', 'aria-haspopup': 'true', 'aria-label': t('menu'), 'aria-expanded': 'false', 'aria-controls': menu.id, onclick: e => { e.stopPropagation(); menuButton.focus(); setMenuOpen(menu.hidden); } }, icon('menu'), h('span', { class: 'wide' }, t('menu')));
@@ -183,13 +184,15 @@ function shell() {
   app.replaceChildren(h('button', { type: 'button', class: 'btn skip', onclick: () => main.focus() }, t('skip')), h('header', { class: 'bar' }, treeButton,
     h('a', { class: 'brand', href: '#/' }, h('img', { src: 'logo-klein.svg', alt: '', width: 32, height: 32 }), h('span', { class: 'wide' }, 'STL-Copilot')),
     h('div', { class: 'search' }, icon('search'), q),
-    h('a', { class: 'btn ghost wide', href: '#/spenden' }, icon('heart'), t('support')),
     canManage() && iconBtn('upload', t('upload'), () => { const pick = h('input', { type: 'file', multiple: true, onchange: () => guard(uploadDialog)([...pick.files]) }); pick.click(); }),
-    me.can_write && iconBtn('refresh', t('scan'), guard(async () => { await api('/scan', { method: 'POST' }); setTimeout(() => watchScan(true), 300); })),
+    me.can_write && iconBtn('refresh', t('scan'), rescan, 'wide'),
     h('div', { class: 'menu', onfocusout: closeMenuWhenFocusLeaves }, menuButton, menu)),
   h('div', { class: 'body' }, side, h('div', { class: 'shade', onclick: () => setTreeOpen(false) }), h('div', { class: 'content' }, loadBar, scanLine, kpis, main)));
-  shell.q = q; loadTree(); loadStats(); watchScan();
+  shell.q = q; showSearchPlaceholder(); showUpdateState(); buildFilters(); loadTree(); loadStats(); watchScan();
 }
+function showSearchPlaceholder() { if (shell.q) shell.q.placeholder = t(narrowScreen.matches ? 'search_short' : 'search'); }
+const narrowScreen = matchMedia('(max-width:560px)');
+narrowScreen.addEventListener('change', showSearchPlaceholder);
 function setMenuOpen(open) { menu.hidden = !open; menuButton.setAttribute('aria-expanded', String(open)); }
 // No new target means a click: Safari does not focus a clicked menu link, and closing here would swallow that click
 function closeMenuWhenFocusLeaves(e) { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setMenuOpen(false); }
@@ -211,6 +214,8 @@ function closeOnEscape(e) {
   if (actions) { e.preventDefault(); actions.hidePopover(); actionMenuButton(actions).focus(); }
   else if (!menu.hidden) { setMenuOpen(false); menuButton.focus(); }
   else if (document.body.classList.contains('side-open')) { setTreeOpen(false); treeButton.focus(); }
+  // preventDefault keeps the browser from emptying the field on its own, which would search again
+  else if (e.target === shell.q) { e.preventDefault(); leaveSearchField(); }
 }
 document.addEventListener('click', () => { if (menu) setMenuOpen(false); });
 addEventListener('keydown', focusSearchOnSlash);
@@ -229,6 +234,7 @@ async function uploadDialog(files) {
   const ok = h('button', { class: 'btn primary' }, icon('upload'), t('upload_go')), cancel = h('button', { type: 'button', class: 'btn', onclick: () => dlg.close() }, t('cancel'));
   const nameField = field(t('lib_name'), name); nameField.hidden = name.disabled = !!to.value;
   const send = async () => {
+    const isStillNewest = rememberNewestStep();
     const title = to.value ? to.selectedOptions[0].text : name.value.trim(), failed = []; let lib;
     if (!to.value) try { lib = await api('/libraries/new', { method: 'POST', body: { name: title } }); } catch (e) { throw e.status === 422 ? new Error(errText('dateiname')) : e; }
     const folder = to.value || lib.folder;
@@ -240,7 +246,7 @@ async function uploadDialog(files) {
     // Nichts angekommen: keine leere Bibliothek zurücklassen
     if (failed.length === files.length) { if (lib) await api('/libraries/' + lib.id, { method: 'DELETE' }); throw new Error(failed.join('\n')); }
     dlg.busy = false; dlg.close(); toast(t('upload_done', title, files.length - failed.length)); failed.forEach(x => toast(x, { error: true }));
-    await api('/scan', { method: 'POST' }); go('#/o/' + folder); setTimeout(() => watchScan(true), 300);
+    await api('/scan', { method: 'POST' }); if (isStillNewest()) go('#/o/' + folder); setTimeout(() => watchScan(true), 300);
   };
   const dlg = h('dialog', { class: 'welcome upload', 'aria-labelledby': 'upload-h', onclose: () => dlg.remove(), oncancel: e => { if (dlg.busy) e.preventDefault(); } },
     h('form', { onsubmit: async e => {
@@ -261,6 +267,7 @@ addEventListener('drop', e => {
 });
 
 async function loadTree() {
+  folderNames.clear(); // the tree is loaded again when folders have changed
   const branch = async parent => {
     const rows = await api('/tree' + (parent ? '?parent=' + parent : ''));
     return h('ul', null, rows.map(r => {
@@ -279,16 +286,195 @@ function markCurrent(link, current) {
   link.classList.toggle('on', current);
   if (current) link.setAttribute('aria-current', 'page'); else link.removeAttribute('aria-current');
 }
-const markByAddress = links => links?.forEach(a => markCurrent(a, a.getAttribute('href') === currentHash()));
+// ------------------------------------------------------------ Search and filters: the address of a list holds both
+const SEARCH_DELAY_MS = 300;
+const FILTER_KEYS = ['ext', 'kind', 'favorites', 'projects', 'published', 'under'];
+// A file type and the projects (which are folders) exclude each other; the favorites combine with everything
+const EXCLUSIVE_KEYS = ['ext', 'kind', 'projects', 'published'];
+const listAddress = params => '#/liste?' + params;
+// The parameters of a list, or null when the address is another page
+function listParams(address = currentHash()) {
+  const [path, query] = address.slice(1).split('?');
+  return path === '/liste' ? new URLSearchParams(query) : null;
+}
+function without(params, keys) { const rest = new URLSearchParams(params); keys.forEach(key => rest.delete(key)); return rest; }
+
+const folderNames = new Map(); // the server reads a folder from disk, so each name is asked once
+function folderName(id) {
+  if (!folderNames.has(id)) folderNames.set(id, api('/folders/' + id).then(r => r.folder.name, error => {
+    if (error.status === 404) return null;
+    folderNames.delete(id); throw error;
+  }));
+  return folderNames.get(id);
+}
+async function withoutLostFolders(params) {
+  const reachable = new URLSearchParams(params);
+  for (const key of ['from', 'under']) if (reachable.has(key) && await folderName(reachable.get(key)) === null) reachable.delete(key);
+  return reachable;
+}
+// Asks the server about a search. A folder can go after its name was learned: it is forgotten and asked for again
+async function askInFolders(params, ask) {
+  const reachable = await withoutLostFolders(params);
+  try { return await ask(reachable); } catch (error) {
+    if (error.status !== 404 || !reachable.has('under')) throw error;
+    folderNames.delete(reachable.get('under'));
+    return ask(await withoutLostFolders(params));
+  }
+}
+
+// The newest thing the user did decides which page is shown: what waited for an answer asks here before it navigates
+let userSteps = 0;
+const noteUserStep = () => { userSteps++; };
+function rememberNewestStep() {
+  const steps = userSteps, address = currentHash();
+  return () => steps === userSteps && address === currentHash();
+}
+let searchTimer = null; // set only while a typed word waits to be searched
+function applySearchWordSoon() { noteUserStep(); clearTimeout(searchTimer); searchTimer = setTimeout(guard(applySearchWord), SEARCH_DELAY_MS); }
+function cancelWaitingSearch() { clearTimeout(searchTimer); searchTimer = null; }
+const isSearchWaiting = () => searchTimer !== null;
+// The list that the content of the search field leads to from the page shown
+function typedSearch() {
+  const word = shell.q.value.trim(), list = listParams(), next = without(list || '', ['page']);
+  if (!word) return without(next, ['q']);
+  next.set('q', word); // in place, so that the same search keeps the same address
+  const folder = !list && location.hash.match(/^#\/o\/(\d+)/)?.[1];
+  if (folder) next.set('from', folder);
+  return next;
+}
+const narrowsNothing = params => !['q', ...FILTER_KEYS].some(key => params.has(key));
+const searchStartingHere = () => ({ isSearch: true, startedAt: currentHash() });
+async function applySearchWord() {
+  const list = listParams(), next = typedSearch();
+  if (list?.has('q') && narrowsNothing(next)) return leaveByEmptiedWord(list);
+  cancelWaitingSearch();
+  if (!next.has('q') && !list?.has('q')) return;
+  // The first search adds a step to the history, typing on replaces it, so that Back leads to where it began
+  if (list && (list.has('q') || history.state?.isSearch)) showInPlace(listAddress(next));
+  else showAsNewStep(searchStartingHere(), listAddress(next));
+}
+// The emptied word counts as waiting until the way back is known: a switch pressed meanwhile takes it along
+async function leaveByEmptiedWord(list) {
+  const word = searchTimer;
+  try { await leaveSearch(list); }
+  finally { if (searchTimer === word) cancelWaitingSearch(); }
+}
+// The address, together with a word that still waits
+const currentSearch = () => isSearchWaiting() ? typedSearch() : without(listParams() || '', ['page']);
+// A control of a search acts on the search of this moment, never on the one it was drawn for, as one step in the history
+function showChangedSearch(change) {
+  noteUserStep();
+  const list = listParams(), next = change(currentSearch());
+  cancelWaitingSearch(); showWordInField(next);
+  if (list?.has('q') && narrowsNothing(next)) return guard(leaveSearch)(list);
+  // A control left over from a list that is gone has nothing to show
+  if (!list && narrowsNothing(next)) return;
+  const address = listAddress(next), startsSearch = next.has('q') && !list?.has('q');
+  if (address !== currentHash()) showAsNewStep(startsSearch ? searchStartingHere() : null, address);
+}
+// With one of these keys a link opens in a new tab or window, and the page stays
+const opensElsewhere = click => click.ctrlKey || click.metaKey || click.shiftKey;
+function followSwitch(click, change) {
+  if (opensElsewhere(click)) return;
+  click.preventDefault();
+  showChangedSearch(change);
+}
+// A link that is a control of a search; change makes the search it leads to out of the current one
+function searchSwitch(change, attributes, ...content) {
+  const link = h('a', { ...attributes, 'data-search-switch': true, onclick: click => followSwitch(click, change) }, ...content);
+  link.searchChange = change;
+  pointSearchSwitch(link);
+  return link;
+}
+// The address of a switch is only for opening it elsewhere
+function pointSearchSwitch(link) { link.setAttribute('href', listAddress(link.searchChange(listParams() || new URLSearchParams()))); }
+const pointSearchSwitches = () => document.querySelectorAll('[data-search-switch]').forEach(pointSearchSwitch);
+// Leaving for another page drops the word that still waits, and the field shows the word of that page
+function dropWaitingWord(address) {
+  noteUserStep(); cancelWaitingSearch(); showWordInField(listParams(address));
+}
+// The one place for every link of the app; a switch of a search takes a waiting word along instead
+function noteFollowedLink(click) {
+  const link = click.target.closest?.('a[href]');
+  if (!link || link.origin !== location.origin || link.target === '_blank' || opensElsewhere(click)) return;
+  if ('searchSwitch' in link.dataset) return;
+  const href = link.getAttribute('href');
+  // A link to a file opens it above the page shown
+  dropWaitingWord(href.startsWith('#') ? href : currentHash());
+}
+// On the way down, because some links keep the click to themselves
+document.addEventListener('click', noteFollowedLink, true);
+function leaveSearchField() {
+  noteUserStep(); cancelWaitingSearch(); shell.q.value = '';
+  const list = listParams();
+  if (list) guard(leaveSearch)(list);
+}
+async function leaveSearch(list) {
+  const isStillNewest = rememberNewestStep(), from = list.get('from');
+  folderNames.delete(from); // the folder is about to be opened, and it may have gone without a scan
+  const origin = from && await folderName(from) !== null ? '#/o/' + from : '#/';
+  if (!isStillNewest()) return;
+  // Going back also restores the scroll position of the page the search began on
+  if (history.state?.startedAt === origin) history.back(); else showInPlace(origin);
+}
+function showAsNewStep(state, address) { history.pushState(state, '', address); route(); }
+function showInPlace(address) { history.replaceState({ isSearch: true, startedAt: history.state?.startedAt }, '', address); route(); }
+
+// A side bar link is current only when its condition is the only one; the page and the folder a search began in are none
+function conditionsOf(address) {
+  const [path, query] = address.slice(1).split('?');
+  return `${path}?${without(query, ['page', 'from'])}`;
+}
+const markSideLinks = () => document.querySelectorAll('.side-link').forEach(a => markCurrent(a, conditionsOf(a.getAttribute('href')) === conditionsOf(currentHash())));
+
 const KPI = [['ext', '.stl', 'STL'], ['ext', '.3mf', '3MF'], ['ext', '.step,.stp', 'STEP'], ['ext', '.obj', 'OBJ'], ['ext', '.glb', 'GLB'], ['kind', 'gcode'], ['kind', 'image'], ['kind', 'pdf'], ['kind', 'markdown'], ['kind', 'text'], ['kind', 'video'], ['kind', 'audio'], ['kind', 'archive'], ['kind', 'cad'], ['kind', 'other']];
+const typeFilter = ([key, value, label]) => ({ key, value, label: () => label || t(value), count: s => value.split(',').reduce((sum, x) => sum + (s[key][x] || 0), 0) });
+const FILTERS = [
+  { key: 'projects', value: '1', label: () => t('projects'), count: s => s.projects },
+  { key: 'favorites', value: '1', label: () => t('favorites'), count: s => s.favorites },
+  ...KPI.map(typeFilter),
+];
+// On a list a filter is a switch: it joins the search, or leaves it when it is already active
+function toggled(params, { key, value }) {
+  const next = without(params, ['page']);
+  if (params.get(key) === value) return without(next, key === 'projects' ? ['projects', 'published'] : [key]);
+  const rest = EXCLUSIVE_KEYS.includes(key) ? without(next, EXCLUSIVE_KEYS) : next;
+  rest.set(key, value);
+  return rest;
+}
+// The links stay while their numbers and addresses change, so that the focus stays on the pressed one
+// After a failed count, countFailed is set and countedSearch is null until a later count succeeds
+let filterLinks = [], filterCounts = null, countFailed = false, countedSearch = '', countRequest = 0;
+function buildFilters() {
+  filterLinks = FILTERS.map(filter => ({ filter, link: searchSwitch(params => toggled(params, filter), { class: 'kpi', hidden: true }, h('b', null), h('span', null, filter.label())) }));
+  kpis.replaceChildren(...filterLinks.map(x => x.link));
+}
+function markKpi() {
+  const list = listParams();
+  for (const { filter, link } of filterLinks) {
+    const active = list?.get(filter.key) === filter.value, n = filterCounts ? filter.count(filterCounts) : null;
+    link.firstChild.textContent = n === null ? '' : nf(n);
+    // Without numbers every filter stays usable
+    link.hidden = n === null ? !countFailed : !n && !active;
+    link.classList.toggle('on', active);
+    if (active) link.setAttribute('aria-current', 'true'); else link.removeAttribute('aria-current');
+  }
+}
+// What of the address changes the numbers on the filters
+function searchToCount() {
+  const list = listParams();
+  return String(new URLSearchParams([...list || []].filter(([key]) => key === 'q' || key === 'from' || FILTER_KEYS.includes(key))));
+}
 async function loadStats() {
-  let s; try { s = await api('/stats'); } catch { return; }
-  const chip = (href, label, n) => h('a', { class: 'kpi', href }, h('b', null, nf(n)), h('span', null, label));
-  kpis.replaceChildren(chip('#/liste?projects=1', t('projects'), s.projects), chip('#/liste?favorites=1', t('favorites'), s.favorites),
-    ...KPI.map(([f, v, label]) => { const n = v.split(',').reduce((a, x) => a + (s[f][x] || 0), 0); return n ? chip(`#/liste?${f}=${v}`, label || t(v), n) : ''; }));
+  const request = ++countRequest, search = countedSearch = searchToCount();
+  let counts = null;
+  try { counts = await askInFolders(new URLSearchParams(search), params => api('/stats?' + params)); }
+  catch (error) { console.warn(`Counting the filters for "${search}" failed`, error); }
+  if (request !== countRequest) return;
+  filterCounts = counts; countFailed = !counts;
+  if (countFailed) countedSearch = null; // asked again with the next page
   markKpi();
 }
-function markKpi() { markByAddress(kpis?.querySelectorAll('a')); }
 let scanTimer;
 async function watchScan(started) {
   clearTimeout(scanTimer); let s; try { s = await api('/scan'); } catch { return; }
@@ -638,8 +824,9 @@ async function route() {
   if (dirtyEditor && hash !== lastHash && !confirm(t('unsaved'))) { history.replaceState(null, '', lastHash); return; }
   const same = hash === lastHash, y = history.state?.y ?? (viaTrail ? places.get(hash) : 0) ?? 0; dirtyEditor = viaTrail = settled = false; lastHash = hash;
   const id = ++run, [path, query] = hash.slice(1).split('?'), p = path.split('/').filter(Boolean), params = new URLSearchParams(query);
-  if (shell.q && document.activeElement !== shell.q) shell.q.value = params.get('q') || '';
-  markTree(); markKpi(); markByAddress(document.querySelectorAll('.side-link'));
+  if (document.activeElement !== shell.q) showWordInField(params);
+  markTree(); markKpi(); markSideLinks(); pointSearchSwitches();
+  if (searchToCount() !== countedSearch) loadStats();
   setBusy(true);
   kpis.hidden = ['einstellungen', 'hilfe', 'spenden', 'entwickler', 'update'].includes(p[0]);
   try {
@@ -658,6 +845,8 @@ async function route() {
   } catch (e) { if (id === run) { clearCards(main); main.replaceChildren(failureNotice(e.message)); setPageHeading(''); } }
   finally { if (id === run) setBusy(false); }
 }
+// A word that waits to be searched is newer than the address
+function showWordInField(params) { if (shell.q && !isSearchWaiting()) shell.q.value = params?.get('q') || ''; }
 // The bar waits a moment, so that a quick page shows nothing
 function setBusy(busy) {
   if (main.hasAttribute('aria-busy') === busy) return;
@@ -670,6 +859,8 @@ function failureNotice(message) {
     h('button', { type: 'button', class: 'btn primary', onclick: () => route() }, t('retry')), h('a', { class: 'btn', href: '#/' }, t('to_overview'))));
 }
 addEventListener('hashchange', () => { if (viewer) closeViewer(true); route(); });
+// Back and Forward also change the word in a field that has the focus
+addEventListener('popstate', () => { noteUserStep(); showWordInField(listParams()); });
 addEventListener('beforeunload', e => { if (dirtyEditor) e.preventDefault(); });
 
 async function homePage() {
@@ -699,8 +890,12 @@ async function folderPage(id) {
 // The top folder of a library is the library itself, which can be deleted with its files
 function folderActions(folder) {
   if (!canManage()) return [];
-  const leave = () => { if (/^#?\/?$/.test(location.hash)) route(); else go('#/'); };
-  return [moveAction(folder), !folder.rel && { icon: 'trash', label: t('del_lib'), danger: true, run: () => deleteLibrary(folder.lib, folder.name, folder.files, leave) }];
+  const deleteAndLeave = () => {
+    const isStillNewest = rememberNewestStep();
+    const leave = () => { if (/^#?\/?$/.test(location.hash)) route(); else if (isStillNewest()) go('#/'); };
+    deleteLibrary(folder.lib, folder.name, folder.files, leave);
+  };
+  return [moveAction(folder), !folder.rel && { icon: 'trash', label: t('del_lib'), danger: true, run: deleteAndLeave }];
 }
 const FOLD_ABOVE_PX = 260;
 // A long text is cut and gets a button that shows all of it; how much stays visible is set in style.css
@@ -761,16 +956,64 @@ function descriptionBox(folder, d, entries) {
   };
   show(); return { box, addDescription };
 }
+// Links side by side, one of them current
+function linkSwitch(cls, label, choices) {
+  return h('nav', { class: 'segment ' + cls, 'aria-label': label }, choices.map(({ text, change, current }) =>
+    searchSwitch(change, { 'aria-current': current }, text)));
+}
+function folderSwitch(params, name) {
+  const folder = params.get('from');
+  const everywhere = shown => without(shown, ['page', 'under']);
+  // A search that did not start in this folder is left as it is
+  const inFolder = shown => {
+    if (shown.get('from') !== folder) return without(shown, ['page']);
+    const next = everywhere(shown); next.set('under', folder); return next;
+  };
+  const narrowed = params.has('under');
+  return linkSwitch('folder-scope', t('folder'), [
+    { text: t('everywhere'), change: everywhere, current: narrowed ? null : 'true' },
+    { text: t('in_folder', name), change: inFolder, current: narrowed ? 'true' : null },
+  ]);
+}
+function nothingFound(params) {
+  const active = FILTER_KEYS.filter(key => params.has(key));
+  const onlyFavorites = !params.get('q') && active.join() === 'favorites';
+  const unfiltered = shown => without(shown, [...FILTER_KEYS, 'page']);
+  const reset = () => showChangedSearch(unfiltered);
+  return h('div', { class: 'empty' }, h('p', null, t(onlyFavorites ? 'no_favs' : 'no_hits')),
+    active.length > 0 && h('button', { type: 'button', class: 'btn', onclick: reset }, t('reset_filters')));
+}
 async function listPage(params) {
   const page = +params.get('page') || 1;
-  const load = () => { const q = new URLSearchParams(params); q.set('page', page); q.set('per_page', prefs.perPage); q.set('sort', prefs.sort); return api('/entries?' + q); };
+  const load = () => askInFolders(params, async reachable => {
+    const q = new URLSearchParams(reachable); q.set('page', page); q.set('per_page', prefs.perPage); q.set('sort', prefs.sort);
+    return { ...await api('/entries?' + q), search: reachable };
+  });
   let d = await load(); const box = h('div', null);
+  const from = d.search.get('from'), fromName = from && await folderName(from);
   const title = params.get('q') ? `„${params.get('q')}“` : params.get('projects') ? t('projects') : params.get('favorites') ? t('favorites') : (KPI.find(k => params.get(k[0]) === k[1])?.[2] || t(params.get('kind') || 'all'));
-  const draw = () => { clearCards(box); box.replaceChildren(d.total ? entryList(d.entries, true) : h('p', { class: 'empty' }, params.get('favorites') ? t('no_favs') : t('no_hits'))); }; draw();
-  const pages = Math.ceil(d.total / prefs.perPage), to = n => { const q = new URLSearchParams(params); q.set('page', n); return '#/liste?' + q; };
-  return h('div', null, h('div', { class: 'head' }, h('div', { class: 'title' }, h('h1', null, title), h('span', { class: 'muted' }, t('nhits', d.total))), viewBar(draw, guard(async () => { d = await load(); draw(); }))),
-    d.makerworld && params.get('projects') && h('nav', { class: 'segment pub-filter', 'aria-label': t('mw_tag') }, [['', 'mw_all'], ['true', 'mw_yes'], ['false', 'mw_no']].map(([v, k]) => { const q = new URLSearchParams(params); q.delete('page'); if (v) q.set('published', v); else q.delete('published'); return h('a', { href: '#/liste?' + q, 'aria-current': (params.get('published') || '') === v ? 'page' : null }, t(k)); })), box,
-    pages > 1 && h('nav', { class: 'pager' }, page > 1 && h('a', { class: 'btn', href: to(page - 1) }, icon('left')), h('span', null, `${page} / ${pages}`), page < pages && h('a', { class: 'btn', href: to(page + 1) }, icon('right'))));
+  const draw = () => { clearCards(box); box.replaceChildren(d.total ? entryList(d.entries, true) : nothingFound(d.search)); }; draw();
+  const publishedChoice = ([value, key]) => {
+    const change = shown => { const next = without(shown, ['page', 'published']); if (value && next.has('projects')) next.set('published', value); return next; };
+    return { text: t(key), change, current: (params.get('published') || '') === value ? 'page' : null };
+  };
+  const pages = Math.ceil(d.total / prefs.perPage);
+  const isCurrentSearch = shown => String(without(shown, ['page'])) === String(without(params, ['page']));
+  // A page number belongs to the results it was drawn under: another search starts on its first page
+  const pageLink = (number, direction) => searchSwitch(shown => {
+    const next = without(shown, ['page']);
+    if (isCurrentSearch(shown)) next.set('page', number);
+    return next;
+  }, { class: 'btn' }, icon(direction));
+  // The old results stay on the page while others load; sorting them would bring their search back
+  const sortAgain = guard(async () => {
+    if (String(listParams()) !== String(params)) return route();
+    d = await load(); draw();
+  });
+  return h('div', null, h('div', { class: 'head' }, h('div', { class: 'title' }, h('h1', null, title), h('span', { class: 'muted' }, t('nhits', d.total))), viewBar(draw, sortAgain)),
+    fromName && folderSwitch(d.search, fromName),
+    d.makerworld && params.get('projects') && linkSwitch('pub-filter', t('mw_tag'), [['', 'mw_all'], ['true', 'mw_yes'], ['false', 'mw_no']].map(publishedChoice)), box,
+    pages > 1 && h('nav', { class: 'pager' }, page > 1 && pageLink(page - 1, 'left'), h('span', null, `${page} / ${pages}`), page < pages && pageLink(page + 1, 'right')));
 }
 
 // ------------------------------------------------------------ Große Ansicht
@@ -943,9 +1186,16 @@ const HELPER = `  update:
     volumes:
       - daten:/data
       - /var/run/docker.sock:/var/run/docker.sock`;
-function markUpdate(u) {
-  document.querySelector('.menu > .btn')?.classList.toggle('news', u.newer); document.querySelector('.m-update .badge')?.remove();
-  if (u.newer) document.querySelector('.m-update')?.append(h('span', { class: 'badge' }, u.latest));
+// The last answer of /update is kept, because shell() builds the menu again after a change of language
+let lastUpdate = null;
+function markUpdate(u) { lastUpdate = u; showUpdateState(); }
+function showUpdateState() {
+  if (!lastUpdate) return;
+  const link = document.querySelector('.m-update');
+  document.querySelector('.menu > .btn')?.classList.toggle('news', lastUpdate.newer); link?.querySelector('.badge')?.remove();
+  if (!link) return;
+  link.hidden = !lastUpdate.check;
+  if (lastUpdate.newer) link.append(h('span', { class: 'badge' }, lastUpdate.latest));
 }
 async function updatePage(force) {
   const u = await api('/update' + (force ? '?force=true' : '')), box = h('div', { class: 'prose page' });
