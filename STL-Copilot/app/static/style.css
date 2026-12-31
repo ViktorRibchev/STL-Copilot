@@ -145,7 +145,12 @@ input[type=range],input[type=color]{padding:0;border:0;background:none;accent-co
 @media(max-width:359px){.origin-line .btn.ghost .icon{display:none}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}.loadbar::before{animation:none;width:100%}}
 body[data-drop]::after{content:attr(data-drop);position:fixed;inset:12px;z-index:60;display:grid;place-items:center;padding:20px;border:3px dashed var(--accent);border-radius:14px;background:rgb(0 0 0/.65);color:#fff;font-size:1.35rem;font-weight:600;text-align:center;pointer-events:none}
-.upload form{display:grid;gap:14px}.upload ul{margin:0;padding-left:20px;max-height:30vh;overflow:auto;overflow-wrap:anywhere}.upload .form-error{white-space:pre-line}
+.upload form{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}.upload ul{margin:0;padding-left:20px;max-height:30vh;overflow:auto;overflow-wrap:anywhere}.upload .form-error{white-space:pre-line}
+/* A file name may have no space to break at. In a message only the text breaks, never the link beside it */
+.upload .form-error,.toast>span{overflow-wrap:anywhere}
+/* A low screen: tighter margins keep the message and both buttons of the upload in view together.
+   The dialog to move has the same class and keeps its spacing */
+@media(max-height:600px){[aria-labelledby=upload-h]{padding:16px}[aria-labelledby=upload-h] form{gap:8px}[aria-labelledby=upload-h] .welcome-foot{margin-top:4px;padding-top:12px}}
 /* A finger needs larger targets than a mouse. At the end, so that it wins over the sizes above */
 @media(pointer:coarse){.icon-btn{width:44px;min-height:44px;flex-shrink:0}.card-tools .icon-btn{flex-shrink:1;min-width:30px}
 .btn,.btn.small,.segment button,.action-menu button,.popover>a,.popover>button,.side-link,.node a,.twist{min-height:44px}.node a{align-items:center}

@@ -4448,3 +4448,101 @@ def test_two_taps_on_the_same_place_give_the_same_layer(gl_page, folder_of, view
     wait_two_frames(page)
 
     assert slider.input_value() == first
+
+
+# 256 bytes in UTF-8, one more than a file name can have, so the server itself refuses the upload
+UNBROKEN_NAME = "я" * 126 + ".stl"
+SECOND_UNBROKEN_NAME = "ю" * 126 + ".stl"
+SMALLEST_PHONE = {"width": 320, "height": 568}
+WORDS_BROKEN_IN_TWO = r"""element => [...element.textContent.matchAll(/\S+/g)].filter(word => {
+    const range = document.createRange();
+    range.setStart(element.firstChild, word.index);
+    range.setEnd(element.firstChild, word.index + word[0].length);
+    return range.getClientRects().length > 1;
+}).map(word => word[0])"""
+
+
+def upload_from_the_header(page, *names):
+    with page.expect_file_chooser() as chooser:
+        page.locator("header").get_by_role("button", name="Upload").click()
+    chooser.value.set_files([{"name": name, "mimeType": "model/stl", "buffer": TRIANGLE_STL.encode()}
+                             for name in names])
+    dialog = page.get_by_role("dialog")
+    dialog.get_by_role("button", name="Upload", exact=True).click()
+    return dialog
+
+
+def refused(name):
+    return f"{name}: The file name is too long."
+
+
+def expect_inside(box, outer):
+    assert outer["x"] <= box["x"] and box["x"] + box["width"] <= outer["x"] + outer["width"], (box, outer)
+    assert outer["y"] <= box["y"] and box["y"] + box["height"] <= outer["y"] + outer["height"], (box, outer)
+
+
+def sideways_overflow(locator):
+    return locator.evaluate("element => element.scrollWidth - element.clientWidth")
+
+
+@pytest.mark.parametrize("viewport", [DESKTOP_WIDE, PHONE, SMALLEST_PHONE], ids=["1440", "390", "320"])
+def test_a_refused_long_name_stays_inside_the_upload_dialog(sized_page, scrap_library, viewport):
+    scrap_library("Scrap long upload")
+    page = sized_page(viewport=viewport)
+    open_folder(page, "Scrap long upload")
+
+    dialog = upload_from_the_header(page, UNBROKEN_NAME)
+
+    message = dialog.get_by_role("alert")
+    expect(message).to_have_text(refused(UNBROKEN_NAME))
+    outer = box_of(dialog)
+    for part in [dialog.locator("select"), dialog.locator("ul"), message,
+                 *dialog.get_by_role("button").all()]:
+        expect_inside(box_of(part), outer)
+    assert sideways_overflow(dialog) <= 0
+    assert sideways_overflow(message) <= 0
+
+
+def test_each_refused_long_name_begins_on_its_own_line(sized_page, scrap_library):
+    scrap_library("Scrap long uploads")
+    page = sized_page(viewport=PHONE)
+    open_folder(page, "Scrap long uploads")
+
+    dialog = upload_from_the_header(page, UNBROKEN_NAME, SECOND_UNBROKEN_NAME)
+
+    message = dialog.get_by_role("alert")
+    # The rendered text, in which only a real line break is a new line
+    expect(message).to_have_text(f"{refused(UNBROKEN_NAME)}\n{refused(SECOND_UNBROKEN_NAME)}", use_inner_text=True)
+    assert sideways_overflow(dialog) <= 0
+
+
+def test_the_message_after_a_partly_successful_upload_is_inside_the_screen(sized_page, scrap_library):
+    scrap_library("Scrap part upload")
+    page = sized_page(viewport=PHONE)
+    open_folder(page, "Scrap part upload")
+
+    upload_from_the_header(page, UNBROKEN_NAME, "short.stl")
+
+    message = page.locator("#toasts").get_by_text(refused(UNBROKEN_NAME))
+    expect(message).to_be_visible()
+    expect(page.get_by_role("dialog")).to_have_count(0)
+    screen = {"x": 0, "y": 0, **PHONE}
+    expect_inside(box_of(message), screen)
+    expect_inside(box_of(message.locator("xpath=..")), screen)
+    assert sideways_overflow(message.locator("xpath=..")) <= 0
+
+
+def test_the_link_of_a_long_message_is_not_broken_inside_a_word(sized_page, scrap_library):
+    scrap_library("Scrap link target")
+    scrap_library("Scrap link source", LONG_NAME)
+    page = sized_page(viewport=PHONE)
+    open_folder(page, "Scrap link source")
+    choose_action(page, LONG_NAME, "Move")
+    dialog = page.get_by_role("dialog")
+    dialog.get_by_label("Move to").select_option(label="Scrap link target")
+
+    dialog.get_by_role("button", name="Move", exact=True).click()
+
+    link = page.locator("#toasts").get_by_role("link")
+    expect(link).to_be_visible()
+    assert link.evaluate(WORDS_BROKEN_IN_TWO) == []
