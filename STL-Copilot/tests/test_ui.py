@@ -4485,7 +4485,12 @@ def sideways_overflow(locator):
     return locator.evaluate("element => element.scrollWidth - element.clientWidth")
 
 
-@pytest.mark.parametrize("viewport", [DESKTOP_WIDE, PHONE, SMALLEST_PHONE], ids=["1440", "390", "320"])
+def upload_parts(dialog):
+    return [dialog.locator("select"), dialog.locator("ul"), dialog.get_by_role("alert"),
+            *dialog.get_by_role("button").all()]
+
+
+@pytest.mark.parametrize("viewport", [DESKTOP_WIDE, PHONE], ids=["1440", "390"])
 def test_a_refused_long_name_stays_inside_the_upload_dialog(sized_page, scrap_library, viewport):
     scrap_library("Scrap long upload")
     page = sized_page(viewport=viewport)
@@ -4496,11 +4501,98 @@ def test_a_refused_long_name_stays_inside_the_upload_dialog(sized_page, scrap_li
     message = dialog.get_by_role("alert")
     expect(message).to_have_text(refused(UNBROKEN_NAME))
     outer = box_of(dialog)
-    for part in [dialog.locator("select"), dialog.locator("ul"), message,
-                 *dialog.get_by_role("button").all()]:
+    for part in upload_parts(dialog):
         expect_inside(box_of(part), outer)
     assert sideways_overflow(dialog) <= 0
     assert sideways_overflow(message) <= 0
+
+
+# Letters from narrow to the widest, each two bytes in UTF-8 and therefore refused at this length
+@pytest.mark.parametrize("touch", [False, True], ids=["mouse", "touch"])
+@pytest.mark.parametrize("letter", ["я", "ж", "Щ"])
+def test_a_refused_long_name_fits_the_smallest_phone_without_scrolling(sized_page, scrap_library, letter, touch):
+    scrap_library("Scrap small upload")
+    page = sized_page(viewport=SMALLEST_PHONE, has_touch=touch)
+    open_folder(page, "Scrap small upload")
+    name = letter * 126 + ".stl"
+
+    dialog = upload_from_the_header(page, name)
+
+    message = dialog.get_by_role("alert")
+    expect(message).to_have_text(refused(name))
+    outer = box_of(dialog)
+    for part in upload_parts(dialog):
+        expect_inside(box_of(part), outer)
+    assert dialog.evaluate("element => element.scrollHeight - element.clientHeight") <= 0
+    assert sideways_overflow(dialog) <= 0
+    assert message.evaluate("element => element.scrollHeight - element.clientHeight") <= 0
+
+
+# What the user sees just above the lower edge of the dialog, and just above the buttons
+IS_COVERED_BY_THE_FOOTER = """dialog => {
+    const box = dialog.getBoundingClientRect();
+    const footer = dialog.querySelector('.welcome-foot').getBoundingClientRect();
+    const background = element => getComputedStyle(element).backgroundColor;
+    const isOpaque = background(dialog.querySelector('.welcome-foot')) === background(dialog);
+    return isOpaque && [box.bottom - 3, footer.top + 3].every(y => [0.1, 0.5, 0.9].every(share =>
+        document.elementFromPoint(footer.left + footer.width * share, y).closest('.welcome-foot')));
+}"""
+
+
+def test_the_buttons_stay_in_view_when_the_upload_dialog_has_to_scroll(sized_page, scrap_library):
+    scrap_library("Scrap tall upload")
+    page = sized_page(viewport=SMALLEST_PHONE, has_touch=True)
+    open_folder(page, "Scrap tall upload")
+
+    dialog = upload_from_the_header(page, "Щ" * 126 + ".stl", "Ш" * 126 + ".stl")
+
+    message = dialog.get_by_role("alert")
+    expect(message).to_contain_text(refused("Ш" * 126 + ".stl"))
+    assert dialog.evaluate("element => element.scrollHeight - element.clientHeight") > 0
+    footer = dialog.locator(".welcome-foot")
+    buttons = dialog.get_by_role("button").all()
+    for button in buttons:
+        expect_inside(box_of(button), box_of(dialog))
+    assert dialog.evaluate(IS_COVERED_BY_THE_FOOTER)
+
+    dialog.evaluate("element => element.scrollTop = element.scrollHeight")
+
+    for button in buttons:
+        expect_inside(box_of(button), box_of(dialog))
+    assert box_of(message)["y"] + box_of(message)["height"] <= box_of(footer)["y"]
+
+    buttons[0].focus()
+    for control in [dialog.locator("ul"), dialog.locator("select")]:
+        page.keyboard.press("Shift+Tab")
+        expect(control).to_be_focused()
+        expect_inside(box_of(control), box_of(dialog))
+        assert box_of(control)["y"] + box_of(control)["height"] <= box_of(footer)["y"]
+
+
+# A phone on its side, so low that the file list of a new folder begins under the buttons
+LANDSCAPE_PHONE = {"width": 568, "height": 320}
+
+
+def test_tab_brings_the_file_list_above_the_buttons_on_a_low_screen(sized_page, scrap_library):
+    scrap_library("Scrap low upload")
+    page = sized_page(viewport=LANDSCAPE_PHONE, has_touch=True)
+    open_folder(page, "Scrap low upload")
+    with page.expect_file_chooser() as chooser:
+        page.locator("header").get_by_role("button", name="Upload").click()
+    chooser.value.set_files([{"name": letter * 126 + ".stl", "mimeType": "model/stl",
+                              "buffer": TRIANGLE_STL.encode()} for letter in "ЩШ"])
+    dialog = page.get_by_role("dialog")
+    dialog.get_by_label("Upload to").select_option(value="")
+    dialog.get_by_role("button", name="Upload", exact=True).click()
+    expect(dialog.get_by_role("alert")).not_to_be_empty()
+    dialog.locator("input").focus()
+    dialog.evaluate("element => element.scrollTop = 0")
+
+    page.keyboard.press("Tab")
+
+    file_list = dialog.locator("ul")
+    expect(file_list).to_be_focused()
+    assert box_of(file_list)["y"] + box_of(file_list)["height"] <= box_of(dialog.locator(".welcome-foot"))["y"]
 
 
 def test_each_refused_long_name_begins_on_its_own_line(sized_page, scrap_library):
@@ -4511,8 +4603,9 @@ def test_each_refused_long_name_begins_on_its_own_line(sized_page, scrap_library
     dialog = upload_from_the_header(page, UNBROKEN_NAME, SECOND_UNBROKEN_NAME)
 
     message = dialog.get_by_role("alert")
-    # The rendered text, in which only a real line break is a new line
-    expect(message).to_have_text(f"{refused(UNBROKEN_NAME)}\n{refused(SECOND_UNBROKEN_NAME)}", use_inner_text=True)
+    expect(message).to_contain_text(refused(SECOND_UNBROKEN_NAME))
+    # Compared exactly, because expect() treats a line break like a space
+    assert message.inner_text() == f"{refused(UNBROKEN_NAME)}\n{refused(SECOND_UNBROKEN_NAME)}"
     assert sideways_overflow(dialog) <= 0
 
 

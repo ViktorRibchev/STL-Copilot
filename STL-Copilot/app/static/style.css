@@ -148,9 +148,12 @@ body[data-drop]::after{content:attr(data-drop);position:fixed;inset:12px;z-index
 .upload form{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}.upload ul{margin:0;padding-left:20px;max-height:30vh;overflow:auto;overflow-wrap:anywhere}.upload .form-error{white-space:pre-line}
 /* A file name may have no space to break at. In a message only the text breaks, never the link beside it */
 .upload .form-error,.toast>span{overflow-wrap:anywhere}
-/* A low screen: tighter margins keep the message and both buttons of the upload in view together.
+/* A low screen: tighter margins, and after a failure a lower list, keep the message and both buttons of the upload in
+   view together. When that is not enough, the buttons stay at the lower edge and the rest scrolls behind them.
    The dialog to move has the same class and keeps its spacing */
-@media(max-height:600px){[aria-labelledby=upload-h]{padding:16px}[aria-labelledby=upload-h] form{gap:8px}[aria-labelledby=upload-h] .welcome-foot{margin-top:4px;padding-top:12px}}
+@media(max-height:600px){[aria-labelledby=upload-h]{padding:16px 16px 0;scroll-padding-bottom:80px}[aria-labelledby=upload-h] form{gap:8px}
+[aria-labelledby=upload-h] form:has(.form-error:not(:empty)) ul{max-height:48px}[aria-labelledby=upload-h] .form-error{margin-bottom:0}
+[aria-labelledby=upload-h] .welcome-foot{position:sticky;bottom:0;margin-top:4px;padding:12px 0 16px;background:var(--panel)}}
 /* A finger needs larger targets than a mouse. At the end, so that it wins over the sizes above */
 @media(pointer:coarse){.icon-btn{width:44px;min-height:44px;flex-shrink:0}.card-tools .icon-btn{flex-shrink:1;min-width:30px}
 .btn,.btn.small,.segment button,.action-menu button,.popover>a,.popover>button,.side-link,.node a,.twist{min-height:44px}.node a{align-items:center}
