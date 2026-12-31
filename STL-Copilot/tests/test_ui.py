@@ -2625,3 +2625,177 @@ def test_escape_closes_the_open_tree_and_leaves_the_search_alone(sized_page, gad
     expect(tree_button(page)).to_have_attribute("aria-expanded", "false")
     page.wait_for_timeout(TYPING_PAUSE_MS)
     expect_search(page, q="widget")
+
+
+def stop_the_clock(page):
+    """From here on no timer of the page fires, so a typed word stays waiting. Needs page.clock.install()."""
+    page.clock.pause_at(page.evaluate("Date.now()") + 1000)
+
+
+def open_with_stoppable_clock(page, address):
+    page.clock.install()
+    page.goto(address)
+    expect(entries(page).first).to_be_visible()
+
+
+def test_a_filter_takes_a_waiting_word_along(page, gadgets):
+    open_with_stoppable_clock(page, "/")
+    page.goto("/#/liste?q=widget")
+    expect_hits(page, WIDGET_HITS)
+    stop_the_clock(page)
+
+    search_box(page).fill("widget_a")
+    filter_link(page, "STL").click()
+
+    expect_hits(page, ["widget_a.stl"])
+    expect_search(page, q="widget_a", ext=".stl")
+    expect(search_box(page)).to_have_value("widget_a")
+    page.go_back()
+    expect_search(page, q="widget")
+
+
+def test_a_filter_takes_a_waiting_word_along_from_a_folder(page, gadgets):
+    open_with_stoppable_clock(page, "/")
+    open_folder(page, "Gadgets", "Widget box")
+    box = str(entry_id(page, "Widget box"))
+    stop_the_clock(page)
+
+    search_box(page).fill("widget")
+    filter_link(page, "STL").click()
+
+    expect_hits(page, WIDGET_STL)
+    expect_search(page, q="widget", ext=".stl", **{"from": box})
+    page.go_back()
+    expect(heading(page, "Widget box")).to_be_visible()
+
+
+def test_a_filter_keeps_a_waiting_emptied_field(page, gadgets):
+    open_with_stoppable_clock(page, "/#/liste?q=widget")
+    stop_the_clock(page)
+
+    search_box(page).fill("")
+    filter_link(page, "STL").click()
+
+    expect(heading(page, "STL")).to_be_visible()
+    expect_search(page, ext=".stl")
+    expect(search_box(page)).to_have_value("")
+
+
+def test_the_folder_switch_takes_a_waiting_word_along(page, gadgets):
+    open_with_stoppable_clock(page, "/")
+    box = search_from_box(page)
+    expect_hits(page, WIDGET_HITS)
+    stop_the_clock(page)
+
+    search_box(page).fill("widget_a")
+    folder_switch(page, "In “Widget box”").click()
+
+    expect_hits(page, ["widget_a.stl"])
+    expect_search(page, q="widget_a", **{"from": box}, under=box)
+
+
+def test_reset_filters_takes_a_waiting_word_along(page, gadgets):
+    page.clock.install()
+    page.goto("/#/liste?q=widget&ext=.3mf")
+    expect(reset_button(page)).to_be_visible()
+    stop_the_clock(page)
+
+    search_box(page).fill("widget_a")
+    reset_button(page).click()
+
+    expect_hits(page, ["widget_a.stl"])
+    expect_search(page, q="widget_a")
+
+
+def delete_box_and_rescan_in_the_page(page, root):
+    shutil.rmtree(root / "Widget box")
+    with page.expect_response("**/api/v1/tree"):
+        page.locator("header").get_by_role("button", name="Rescan folders").click()
+
+
+def test_a_rescan_removes_the_switch_of_a_deleted_folder_while_everywhere_is_chosen(page, gadgets):
+    search_from_box(page)
+    expect(folder_switch(page, "Everywhere")).to_have_attribute("aria-current", "true")
+
+    delete_box_and_rescan_in_the_page(page, gadgets)
+
+    expect_hits(page, ["widget_out.stl"])
+    expect(page.get_by_role("navigation", name="Folder")).to_have_count(0)
+    filter_link(page, "STL").click()
+    expect_hits(page, ["widget_out.stl"])
+    search_box(page).press("Escape")
+    expect(heading(page, "Libraries")).to_be_visible()
+
+
+def test_escape_leads_to_the_overview_when_the_folder_went_without_a_scan(page, gadgets):
+    search_from_box(page)
+    expect(folder_switch(page, "Everywhere")).to_be_visible()
+    shutil.rmtree(gadgets / "Widget box")
+
+    search_box(page).press("Escape")
+
+    expect(heading(page, "Libraries")).to_be_visible()
+
+
+def all_filters(page):
+    return page.locator(".kpis a")
+
+
+@pytest.mark.parametrize("recovery", ["next page", "scan"])
+def test_a_failed_count_shows_no_numbers_until_a_later_one_succeeds(page, gadgets, recovery):
+    page.goto("/#/liste?q=widget")
+    expect_filter(page, "STL", 3)
+    page.route("**/api/v1/stats?*", lambda route: route.abort(), times=1)
+
+    search_box(page).fill("widget_a")
+
+    expect_hits(page, ["widget_a.stl"])
+    expect(page.locator(".kpis b:not(:empty)")).to_have_count(0)
+    expect(page.locator(".kpis a:visible")).to_have_count(all_filters(page).count())
+    expect(page.locator(".toast")).to_have_count(0)
+    if recovery == "scan":
+        page.locator("header").get_by_role("button", name="Rescan folders").click()
+    else:
+        all_filters(page).filter(has_text=re.compile(r"^STL$")).click()
+    expect_filter(page, "STL", 1, active=recovery == "next page")
+    expect(filter_link(page, "G-code")).to_be_hidden()
+
+
+@pytest.mark.parametrize("back", [True, False], ids=["back", "forward"])
+def test_history_sets_the_focused_field_to_the_word_of_the_page(page, gadgets, back):
+    open_folder(page, "Gadgets", "Widget box")
+    search_box(page).click()
+    search_box(page).fill("widget")
+    expect(heading(page, "„widget“")).to_be_visible()
+    page.go_back()
+    expect(heading(page, "Widget box")).to_be_visible()
+    expect(search_box(page)).to_be_focused()
+    expect(search_box(page)).to_have_value("")
+    if not back:
+        page.go_forward()
+        expect(search_box(page)).to_have_value("widget")
+
+
+def test_history_leaves_a_waiting_word_in_the_field(page, gadgets):
+    open_with_stoppable_clock(page, "/")
+    search_from_box(page)
+    stop_the_clock(page)
+
+    search_box(page).fill("widget_a")
+    page.go_back()
+
+    expect(heading(page, "Widget box")).to_be_visible()
+    expect(search_box(page)).to_have_value("widget_a")
+
+
+def test_a_click_that_opens_a_new_tab_keeps_the_plain_link(page, gadgets):
+    open_with_stoppable_clock(page, "/#/liste?q=widget")
+    stop_the_clock(page)
+
+    search_box(page).fill("widget_a")
+    with page.context.expect_page() as opened:
+        filter_link(page, "STL").click(modifiers=["Control"])
+
+    expect_search(opened.value, q="widget", ext=".stl")
+    expect_search(page, q="widget")
+    expect(search_box(page)).to_have_value("widget_a")

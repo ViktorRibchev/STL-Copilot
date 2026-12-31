@@ -266,6 +266,7 @@ addEventListener('drop', e => {
 });
 
 async function loadTree() {
+  folderNames.clear(); // the tree is loaded again when folders have changed
   const branch = async parent => {
     const rows = await api('/tree' + (parent ? '?parent=' + parent : ''));
     return h('ul', null, rows.map(r => {
@@ -320,33 +321,53 @@ async function askInFolders(params, ask) {
   }
 }
 
-let searchTimer;
+let searchTimer = null; // set only while a typed word waits to be searched
 function applySearchWordSoon() { clearTimeout(searchTimer); searchTimer = setTimeout(guard(applySearchWord), SEARCH_DELAY_MS); }
-async function applySearchWord() {
-  const word = shell.q.value.trim(), list = listParams();
-  if (word) searchFor(word, list);
-  else if (list?.has('q')) await dropSearchWord(list);
-}
-function searchFor(word, list) {
-  const next = without(list || '', ['page']), folder = !list && location.hash.match(/^#\/o\/(\d+)/)?.[1];
-  next.set('q', word);
+function cancelWaitingSearch() { clearTimeout(searchTimer); searchTimer = null; }
+const isSearchWaiting = () => searchTimer !== null;
+// The list that the content of the search field leads to from the page shown
+function typedSearch() {
+  const word = shell.q.value.trim(), list = listParams(), next = without(list || '', ['page']);
+  if (!word) return without(next, ['q']);
+  next.set('q', word); // in place, so that the same search keeps the same address
+  const folder = !list && location.hash.match(/^#\/o\/(\d+)/)?.[1];
   if (folder) next.set('from', folder);
-  // The first search adds a step to the history, typing on replaces it, so that Back leads to where it began
-  if (list && (list.has('q') || history.state?.isSearch)) showInPlace(listAddress(next));
-  else showAsNewStep({ isSearch: true, startedAt: currentHash() }, listAddress(next));
+  return next;
 }
-async function dropSearchWord(list) {
-  const rest = without(list, ['q', 'page']);
-  if (FILTER_KEYS.some(key => rest.has(key))) showInPlace(listAddress(rest));
-  else await leaveSearch(list);
+const narrowsNothing = params => !['q', ...FILTER_KEYS].some(key => params.has(key));
+const searchStartingHere = () => ({ isSearch: true, startedAt: currentHash() });
+async function applySearchWord() {
+  cancelWaitingSearch();
+  const list = listParams(), next = typedSearch();
+  if (!next.has('q') && !list?.has('q')) return;
+  if (narrowsNothing(next)) await leaveSearch(list);
+  // The first search adds a step to the history, typing on replaces it, so that Back leads to where it began
+  else if (list && (list.has('q') || history.state?.isSearch)) showInPlace(listAddress(next));
+  else showAsNewStep(searchStartingHere(), listAddress(next));
+}
+// A switch pressed while a word waits takes the word along, as one step in the history
+function showWithTypedWord(change) {
+  const list = listParams(), next = change(typedSearch());
+  cancelWaitingSearch();
+  if (list && narrowsNothing(next)) return guard(leaveSearch)(list);
+  const address = listAddress(next);
+  if (address !== currentHash()) showAsNewStep(list?.has('q') ? null : searchStartingHere(), address);
+}
+function followSwitch(click, change) {
+  const opensElsewhere = click.ctrlKey || click.metaKey || click.shiftKey;
+  if (!isSearchWaiting() || opensElsewhere) return;
+  click.preventDefault();
+  showWithTypedWord(change);
 }
 function leaveSearchField() {
-  clearTimeout(searchTimer); shell.q.value = '';
+  cancelWaitingSearch(); shell.q.value = '';
   const list = listParams();
   if (list) guard(leaveSearch)(list);
 }
 async function leaveSearch(list) {
-  const from = list.get('from'), origin = from && await folderName(from) !== null ? '#/o/' + from : '#/';
+  const from = list.get('from');
+  folderNames.delete(from); // the folder is about to be opened, and it may have gone without a scan
+  const origin = from && await folderName(from) !== null ? '#/o/' + from : '#/';
   // Going back also restores the scroll position of the page the search began on
   if (history.state?.startedAt === origin) history.back(); else showInPlace(origin);
 }
@@ -376,18 +397,20 @@ function toggled(params, { key, value }) {
   return rest;
 }
 // The links stay while their numbers and addresses change, so that the focus stays on the pressed one
-let filterLinks = [], filterCounts = null, countedSearch = '', countRequest = 0;
+// After a failed count, countFailed is set and countedSearch is null until a later count succeeds
+let filterLinks = [], filterCounts = null, countFailed = false, countedSearch = '', countRequest = 0;
 function buildFilters() {
-  filterLinks = FILTERS.map(filter => ({ filter, link: h('a', { class: 'kpi', hidden: true }, h('b', null), h('span', null, filter.label())) }));
+  filterLinks = FILTERS.map(filter => ({ filter, link: h('a', { class: 'kpi', hidden: true, onclick: click => followSwitch(click, params => toggled(params, filter)) }, h('b', null), h('span', null, filter.label())) }));
   kpis.replaceChildren(...filterLinks.map(x => x.link));
 }
 function markKpi() {
   const list = listParams();
   for (const { filter, link } of filterLinks) {
-    const active = list?.get(filter.key) === filter.value, n = filterCounts ? filter.count(filterCounts) : 0;
+    const active = list?.get(filter.key) === filter.value, n = filterCounts ? filter.count(filterCounts) : null;
     link.setAttribute('href', listAddress(toggled(list || new URLSearchParams(), filter)));
-    link.firstChild.textContent = nf(n);
-    link.hidden = !filterCounts || (!n && !active);
+    link.firstChild.textContent = n === null ? '' : nf(n);
+    // Without numbers every filter stays usable
+    link.hidden = n === null ? !countFailed : !n && !active;
     link.classList.toggle('on', active);
     if (active) link.setAttribute('aria-current', 'true'); else link.removeAttribute('aria-current');
   }
@@ -399,10 +422,13 @@ function searchToCount() {
 }
 async function loadStats() {
   const request = ++countRequest, search = countedSearch = searchToCount();
-  let counts;
-  try { counts = await askInFolders(new URLSearchParams(search), params => api('/stats?' + params)); } catch { return; }
+  let counts = null;
+  try { counts = await askInFolders(new URLSearchParams(search), params => api('/stats?' + params)); }
+  catch (error) { console.warn(`Counting the filters for "${search}" failed`, error); }
   if (request !== countRequest) return;
-  filterCounts = counts; markKpi();
+  filterCounts = counts; countFailed = !counts;
+  if (countFailed) countedSearch = null; // asked again with the next page
+  markKpi();
 }
 let scanTimer;
 async function watchScan(started) {
@@ -753,7 +779,7 @@ async function route() {
   if (dirtyEditor && hash !== lastHash && !confirm(t('unsaved'))) { history.replaceState(null, '', lastHash); return; }
   const same = hash === lastHash, y = history.state?.y ?? (viaTrail ? places.get(hash) : 0) ?? 0; dirtyEditor = viaTrail = settled = false; lastHash = hash;
   const id = ++run, [path, query] = hash.slice(1).split('?'), p = path.split('/').filter(Boolean), params = new URLSearchParams(query);
-  if (shell.q && document.activeElement !== shell.q) shell.q.value = params.get('q') || '';
+  if (document.activeElement !== shell.q) showWordInField(params);
   markTree(); markKpi(); markSideLinks();
   if (searchToCount() !== countedSearch) loadStats();
   setBusy(true);
@@ -774,6 +800,8 @@ async function route() {
   } catch (e) { if (id === run) { clearCards(main); main.replaceChildren(failureNotice(e.message)); setPageHeading(''); } }
   finally { if (id === run) setBusy(false); }
 }
+// A word that waits to be searched is newer than the address
+function showWordInField(params) { if (shell.q && !isSearchWaiting()) shell.q.value = params?.get('q') || ''; }
 // The bar waits a moment, so that a quick page shows nothing
 function setBusy(busy) {
   if (main.hasAttribute('aria-busy') === busy) return;
@@ -786,6 +814,8 @@ function failureNotice(message) {
     h('button', { type: 'button', class: 'btn primary', onclick: () => route() }, t('retry')), h('a', { class: 'btn', href: '#/' }, t('to_overview'))));
 }
 addEventListener('hashchange', () => { if (viewer) closeViewer(true); route(); });
+// Back and Forward also change the word in a field that has the focus
+addEventListener('popstate', () => showWordInField(listParams()));
 addEventListener('beforeunload', e => { if (dirtyEditor) e.preventDefault(); });
 
 async function homePage() {
@@ -879,21 +909,24 @@ function descriptionBox(folder, d, entries) {
 }
 // Links side by side, one of them current
 function linkSwitch(cls, label, choices) {
-  return h('nav', { class: 'segment ' + cls, 'aria-label': label }, choices.map(({ text, params, current }) => h('a', { href: listAddress(params), 'aria-current': current }, text)));
+  const shown = listParams();
+  return h('nav', { class: 'segment ' + cls, 'aria-label': label }, choices.map(({ text, change, current }) =>
+    h('a', { href: listAddress(change(shown)), 'aria-current': current, onclick: click => followSwitch(click, change) }, text)));
 }
 function folderSwitch(params, name) {
-  const next = without(params, ['page', 'under']), inFolder = new URLSearchParams(next);
-  inFolder.set('under', params.get('from'));
+  const everywhere = shown => without(shown, ['page', 'under']);
+  const inFolder = shown => { const next = everywhere(shown); next.set('under', params.get('from')); return next; };
   const narrowed = params.has('under');
   return linkSwitch('folder-scope', t('folder'), [
-    { text: t('everywhere'), params: next, current: narrowed ? null : 'true' },
-    { text: t('in_folder', name), params: inFolder, current: narrowed ? 'true' : null },
+    { text: t('everywhere'), change: everywhere, current: narrowed ? null : 'true' },
+    { text: t('in_folder', name), change: inFolder, current: narrowed ? 'true' : null },
   ]);
 }
 function nothingFound(params) {
   const active = FILTER_KEYS.filter(key => params.has(key));
   const onlyFavorites = !params.get('q') && active.join() === 'favorites';
-  const reset = () => go(listAddress(without(params, [...FILTER_KEYS, 'page'])));
+  const unfiltered = shown => without(shown, [...FILTER_KEYS, 'page']);
+  const reset = () => isSearchWaiting() ? showWithTypedWord(unfiltered) : go(listAddress(unfiltered(params)));
   return h('div', { class: 'empty' }, h('p', null, t(onlyFavorites ? 'no_favs' : 'no_hits')),
     active.length > 0 && h('button', { type: 'button', class: 'btn', onclick: reset }, t('reset_filters')));
 }
@@ -908,8 +941,8 @@ async function listPage(params) {
   const title = params.get('q') ? `„${params.get('q')}“` : params.get('projects') ? t('projects') : params.get('favorites') ? t('favorites') : (KPI.find(k => params.get(k[0]) === k[1])?.[2] || t(params.get('kind') || 'all'));
   const draw = () => { clearCards(box); box.replaceChildren(d.total ? entryList(d.entries, true) : nothingFound(d.search)); }; draw();
   const publishedChoice = ([value, key]) => {
-    const next = without(params, ['page', 'published']); if (value) next.set('published', value);
-    return { text: t(key), params: next, current: (params.get('published') || '') === value ? 'page' : null };
+    const change = shown => { const next = without(shown, ['page', 'published']); if (value) next.set('published', value); return next; };
+    return { text: t(key), change, current: (params.get('published') || '') === value ? 'page' : null };
   };
   const pages = Math.ceil(d.total / prefs.perPage), to = n => { const q = new URLSearchParams(params); q.set('page', n); return '#/liste?' + q; };
   return h('div', null, h('div', { class: 'head' }, h('div', { class: 'title' }, h('h1', null, title), h('span', { class: 'muted' }, t('nhits', d.total))), viewBar(draw, guard(async () => { d = await load(); draw(); }))),
