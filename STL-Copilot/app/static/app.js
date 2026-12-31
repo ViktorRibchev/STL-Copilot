@@ -520,7 +520,6 @@ const openSlicer = guard(async (e, which) => {
   toast(t('slicer_sent', SLICERS[which]), { action: h('a', { href: '#/hilfe', onclick: () => closeViewer() }, t('slicer_help')) });
 });
 const downloadUrl = e => `/api/v1/${e.is_dir ? 'folders' : 'files'}/${e.id}/download`;
-const deleteBtn = e => !e.is_dir && canManage() && h('button', { type: 'button', class: 'btn danger', title: t('del_file'), 'aria-label': `${t('del_file')}: ${e.name}`, onclick: ev => { ev.stopPropagation(); deleteFile(e); } }, icon('trash'), t('del_file'));
 const deleteFile = guard(async e => {
   if (!await confirmDialog({ title: t('del_file_h'), text: t('del_file_q', e.name), action: t('del_file') })) return;
   await api('/files/' + e.id, { method: 'DELETE' }); toast(t('deleted', e.name));
@@ -528,7 +527,6 @@ const deleteFile = guard(async e => {
   route(); loadTree(); loadStats();
 });
 // Datei, Ordner oder Bibliothek in einen anderen Ordner verschieben, auf Wunsch in einen neuen
-const moveBtn = e => canManage() && h('button', { type: 'button', class: 'btn', title: t('move'), 'aria-label': `${t('move')}: ${e.name}`, onclick: ev => { ev.stopPropagation(); moveEntry(e); } }, icon('move'), t('move'));
 const moveEntry = guard(moveDialog);
 const moveAction = e => ({ icon: 'move', label: t('move'), run: () => moveEntry(e) });
 const deleteAction = e => !e.is_dir && { icon: 'trash', label: t('del_file'), danger: true, run: () => deleteFile(e) };
@@ -783,9 +781,9 @@ async function printPanel(e, box, alive) {
     p.plates.length > 0 && h('h4', null, t(p.plates.length > 1 ? 'plates' : 'on_plate')), p.plates.length > 0 && h('ul', { class: 'plates' }, p.plates.map(plate)), set.children.length > 0 && h('h4', null, t('print_settings')), set].filter(Boolean));
 }
 
-function entryList(rows, showPath) {
+function entryList(rows, showPath, isWholeList = true) {
   const files = rows.filter(r => !r.is_dir), v = prefs.view;
-  const open = e => ev => { if (!e.is_dir) { ev.preventDefault(); openViewer(files, files.indexOf(e)); } };
+  const open = e => ev => { if (!e.is_dir) { ev.preventDefault(); openViewer(files, files.indexOf(e), isWholeList); } };
   const link = (e, cls, ...kids) => h('a', { class: cls, href: e.is_dir ? '#/o/' + e.id : downloadUrl(e), draggable: false, onclick: open(e) }, ...kids);
   const where = e => showPath && e.rel.includes('/') ? e.rel.slice(0, e.rel.lastIndexOf('/')) : '';
   const facts = e => e.is_dir ? (e.models ? t('nmodels', e.models) : t('nfiles', e.files)) : bytes(e.size);
@@ -840,7 +838,9 @@ async function route() {
     else if (p[0] === 'entwickler') page = devPage();
     else page = await homePage();
     if (id !== run) return clearCards(page);
+    const wished = takeWishedFocus(page);
     clearCards(main); const stay = scrollY; main.replaceChildren(page); scrollTo(0, same ? stay : y); settled = true;
+    wished?.focus({ preventScroll: true });
     setPageHeading(p.length ? main.querySelector('h1')?.textContent ?? '' : '');
   } catch (e) { if (id === run) { clearCards(main); main.replaceChildren(failureNotice(e.message)); setPageHeading(''); } }
   finally { if (id === run) setBusy(false); }
@@ -961,6 +961,13 @@ function linkSwitch(cls, label, choices) {
   return h('nav', { class: 'segment ' + cls, 'aria-label': label }, choices.map(({ text, change, current }) =>
     searchSwitch(change, { 'aria-current': current }, text)));
 }
+// A pressed control is drawn anew with its results. The focus follows it there, unless it has been moved meanwhile
+let focusWish = null;
+function wishFocusInResults(pressed, findIn) { focusWish = { pressed, findIn }; }
+function takeWishedFocus(page) {
+  const wish = focusWish; focusWish = null;
+  return wish && document.activeElement === wish.pressed ? wish.findIn(page) : null;
+}
 function folderSwitch(params, name) {
   const folder = params.get('from');
   const everywhere = shown => without(shown, ['page', 'under']);
@@ -970,16 +977,24 @@ function folderSwitch(params, name) {
     const next = everywhere(shown); next.set('under', folder); return next;
   };
   const narrowed = params.has('under');
-  return linkSwitch('folder-scope', t('folder'), [
+  const choices = linkSwitch('folder-scope', t('folder'), [
     { text: t('everywhere'), change: everywhere, current: narrowed ? null : 'true' },
     { text: t('in_folder', name), change: inFolder, current: narrowed ? 'true' : null },
   ]);
+  choices.addEventListener('click', click => {
+    const position = [...choices.children].indexOf(click.target.closest('a'));
+    wishFocusInResults(choices.children[position], page => page.querySelectorAll('.folder-scope a')[position]);
+  });
+  return choices;
 }
 function nothingFound(params) {
   const active = FILTER_KEYS.filter(key => params.has(key));
   const onlyFavorites = !params.get('q') && active.join() === 'favorites';
   const unfiltered = shown => without(shown, [...FILTER_KEYS, 'page']);
-  const reset = () => showChangedSearch(unfiltered);
+  const reset = click => {
+    wishFocusInResults(click.currentTarget, page => Object.assign(page.querySelector('h1'), { tabIndex: -1 }));
+    showChangedSearch(unfiltered);
+  };
   return h('div', { class: 'empty' }, h('p', null, t(onlyFavorites ? 'no_favs' : 'no_hits')),
     active.length > 0 && h('button', { type: 'button', class: 'btn', onclick: reset }, t('reset_filters')));
 }
@@ -992,7 +1007,7 @@ async function listPage(params) {
   let d = await load(); const box = h('div', null);
   const from = d.search.get('from'), fromName = from && await folderName(from);
   const title = params.get('q') ? `„${params.get('q')}“` : params.get('projects') ? t('projects') : params.get('favorites') ? t('favorites') : (KPI.find(k => params.get(k[0]) === k[1])?.[2] || t(params.get('kind') || 'all'));
-  const draw = () => { clearCards(box); box.replaceChildren(d.total ? entryList(d.entries, true) : nothingFound(d.search)); }; draw();
+  const draw = () => { clearCards(box); box.replaceChildren(d.total ? entryList(d.entries, true, d.total <= d.entries.length) : nothingFound(d.search)); }; draw();
   const publishedChoice = ([value, key]) => {
     const change = shown => { const next = without(shown, ['page', 'published']); if (value && next.has('projects')) next.set('published', value); return next; };
     return { text: t(key), change, current: (params.get('published') || '') === value ? 'page' : null };
@@ -1018,72 +1033,129 @@ async function listPage(params) {
 
 // ------------------------------------------------------------ Große Ansicht
 let viewer = null;
-function openViewer(files, index) {
+function openViewer(files, index, isWholeList) {
   const last = document.activeElement;
   const dlg = h('div', { class: 'viewer', role: 'dialog', 'aria-modal': 'true', tabIndex: -1 });
   document.body.append(dlg); document.body.classList.add('locked'); clearTimeout(scanTimer);
-  viewer = { dlg, files, index, last }; history.pushState({ viewer: true }, ''); showFile(); dlg.focus();
+  viewer = { dlg, files, index, isWholeList, last, ...largeViewParts(dlg), releasePage: blockPageBehind(dlg) }; history.pushState({ viewer: true }, ''); showFile(); dlg.focus();
+}
+// While the large view is open, nothing behind it can take the focus. Dialogs lie above it, and the links of a toast stay usable
+function blockPageBehind(view) {
+  const behind = [...document.body.children].filter(part => part !== view && !part.inert && !part.matches('dialog, #toasts'));
+  behind.forEach(part => { part.inert = true; });
+  return () => behind.forEach(part => { part.inert = false; });
+}
+// These stay while the files change: a screen reader announces a new name only in an element it already knows
+function largeViewParts(dlg) {
+  const stage = h('div', { class: 'pane-wrap' }), top = h('div', { class: 'about-top' }), name = h('h2', { 'aria-live': 'polite' }), details = h('div', { class: 'about-body' });
+  const about = h('aside', { class: 'about' }, top, name, details);
+  dlg.append(stage, about);
+  return { parts: { stage, about, top, name, details } };
 }
 function closeViewer(fromHistory) {
-  if (!viewer) return; const v = viewer; viewer = null; updateTitle(); v.stage?.dispose(); v.dlg.remove(); document.body.classList.remove('locked'); v.last?.focus?.({ preventScroll: true });
+  if (!viewer) return; const v = viewer; viewer = null; updateTitle(); v.stage?.dispose(); v.dlg.remove(); document.body.classList.remove('locked'); v.releasePage(); v.last?.focus?.({ preventScroll: true });
   if (!fromHistory && history.state?.viewer) history.back();
 }
 addEventListener('popstate', () => { if (viewer) closeViewer(true); });
 addEventListener('keydown', e => {
-  if (!viewer || isDialogOpen() || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
+  if (!viewer || e.defaultPrevented || isDialogOpen()) return;
+  // Tab also runs while a menu is open, or it would leave the large view
+  if (e.key === 'Tab') return keepTabInside(e, viewer.dlg);
+  // An open menu keeps the keys; closeOnEscape has closed it by now, and preventDefault tells that
+  if (openActionMenu() || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
   if (e.key === 'Escape') closeViewer(); else if (e.key === 'ArrowLeft') step(-1); else if (e.key === 'ArrowRight') step(1);
-  else if (e.key === 'Tab') { const f = [...viewer.dlg.querySelectorAll('button,a[href],select,input')].filter(x => x.offsetParent); const a = f[0], b = f.at(-1); if (e.shiftKey && (document.activeElement === a || document.activeElement === viewer.dlg)) { e.preventDefault(); b.focus(); } else if (!e.shiftKey && document.activeElement === b) { e.preventDefault(); a.focus(); } }
 });
-function step(d) { const n = viewer.index + d; if (n >= 0 && n < viewer.files.length) { viewer.index = n; showFile(); } }
+const TAB_STOPS = 'button:not(:disabled),a[href],select,input,video,audio,iframe,.scroll';
+function keepTabInside(e, dlg) {
+  // The links of a toast come before the large view in the page, as the browser sees it
+  const stops = [document.getElementById('toasts'), dlg].flatMap(part => [...part.querySelectorAll(TAB_STOPS)]).filter(isTabStop), first = stops[0], last = stops.at(-1);
+  if (e.shiftKey && (document.activeElement === first || document.activeElement === dlg)) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+}
+// The entries of a closed menu have no box
+const isTabStop = element => element.getClientRects().length > 0;
+function step(d) { const n = viewer.index + d; if (n >= 0 && n < viewer.files.length) { viewer.index = n; showFile(); viewer.dlg.focus(); } }
+// The pressed button is drawn anew, or is gone at the end of the list
+function stepByButton(d, button) { step(d); (viewer.dlg.querySelector(button) || viewer.dlg).focus(); }
+// A tab stop of its own: the browser makes a scrolling text one only when it has no link in it
+const scrollBox = (e, ...content) => h('div', { class: 'scroll', tabIndex: 0, role: 'region', 'aria-label': e.name }, ...content);
 function showFile() {
-  const v = viewer, e = v.files[v.index]; v.stage?.dispose(); v.stage = null;
-  const pane = h('div', { class: 'pane' }), tools = h('div', { class: 'pane-tools' }), info = h('dl', { class: 'info' }), print = h('section', { class: 'print-info' }), origin = h('section', { class: 'origin' });
+  const v = viewer, e = v.files[v.index], { stage, about, top, name, details } = v.parts; v.stage?.dispose(); v.stage = null;
+  // An answer for a file that was left is dropped, also when the same file is shown again by then
+  const shown = v.shown = {}, alive = () => viewer === v && v.shown === shown;
+  const pane = h('div', { class: 'pane' }), toolRow = h('div', { class: 'tool-row' }), tools = h('div', { class: 'pane-tools' }, toolRow);
+  const info = h('dl', { class: 'info' }), print = h('section', { class: 'print-info' }), origin = h('section', { class: 'origin' });
+  const size = e.kind === 'mesh' && sizePlace();
   const fact = (k, val) => info.append(h('dt', null, t(k)), h('dd', null, val));
   fact('type', typeName(e)); fact('size', bytes(e.size)); fact('changed', dateTime(e.mtime)); if (e.rel.includes('/')) fact('path', e.rel.slice(0, e.rel.lastIndexOf('/')));
   v.dlg.setAttribute('aria-label', e.name); updateTitle();
-  v.dlg.replaceChildren(h('div', { class: 'pane-wrap' }, pane, tools, v.index > 0 && iconBtn('left', t('prev'), () => step(-1), 'nav-prev'), v.index < v.files.length - 1 && iconBtn('right', t('next'), () => step(1), 'nav-next')),
-    h('aside', { class: 'about' }, h('div', { class: 'about-top' }, starBtn(e), iconBtn('close', t('close'), () => closeViewer())), h('h2', null, e.name),
-      h('div', { class: 'actions' }, slicersFor(e).map((s, i) => h('button', { type: 'button', class: 'btn' + (i ? '' : ' primary'), onclick: () => openSlicer(e, s) }, !i && icon('print'), t('open_in', SLICERS[s]))), downloadLink(e), onPhone && (e.kind === 'mesh' || e.kind === 'gcode') && h('p', { class: 'muted small' }, t('phone_hint')), h('a', { class: 'btn ghost', href: '#/o/' + e.parent, onclick: ev => { ev.preventDefault(); const to = '#/o/' + e.parent; closeViewer(true); history.replaceState(null, '', to); route(); } }, icon('folder'), t('open_folder')), moveBtn(e), deleteBtn(e)), print, info, origin));
-  const alive = () => viewer === v && v.files[v.index] === e;
+  stage.replaceChildren(pane, tools, ...[v.index > 0 && iconBtn('left', t('prev'), () => stepByButton(-1, '.nav-prev'), 'nav-prev'),
+    v.index < v.files.length - 1 && iconBtn('right', t('next'), () => stepByButton(1, '.nav-next'), 'nav-next')].filter(Boolean));
+  top.replaceChildren(...[starBtn(e), positionLabel(v), iconBtn('close', t('close'), () => closeViewer(), 'close')].filter(Boolean));
+  name.textContent = name.title = e.name;
+  details.replaceChildren(...[fileActions(e), size, print, info, origin].filter(Boolean));
+  about.scrollTop = 0;
   if (/\.(3mf|gcode|gco|g)$/.test(e.ext)) printPanel(e, print, alive);
   originPanel(e, origin, alive);
   const none = msg => { if (alive()) pane.replaceChildren(h('div', { class: 'none' }, fileIcon(e), programOf(e) && h('p', null, h('strong', null, programOf(e)[0])), h('p', null, msg || t('no_preview')))); };
   const raw = `/api/v1/files/${e.id}/raw`;
-  if (e.kind === 'mesh' || (e.kind === 'gcode' && e.ext !== '.bgcode')) showModel(e, pane, tools, fact, alive, none);
+  if (e.kind === 'mesh' || (e.kind === 'gcode' && e.ext !== '.bgcode')) showModel(e, { pane, tools, toolRow, size }, fact, alive, none);
   else if (e.kind === 'image') pane.append(h('img', { class: 'full', src: raw + '?v=' + e.mtime, alt: e.name, onerror: () => none() }));
   else if (e.kind === 'pdf') pane.append(h('iframe', { src: raw, title: e.name }));
   else if (e.kind === 'video') pane.append(h('video', { src: raw, controls: true, onerror: () => none() }));
   else if (e.kind === 'audio') pane.append(h('audio', { src: raw, controls: true }));
   else if (e.kind === 'text' || e.kind === 'markdown') api(`/files/${e.id}/text`).then(d => {
     if (!alive()) return; const doc = h(d.html != null ? 'div' : 'pre', { class: d.html != null ? 'paper md' : 'paper' }); if (d.html != null) doc.innerHTML = d.html; else doc.textContent = d.text;
-    pane.replaceChildren(h('div', { class: 'scroll' }, d.cut && h('p', { class: 'muted' }, t('cut')), doc));
+    pane.replaceChildren(scrollBox(e, d.cut && h('p', { class: 'muted' }, t('cut')), doc));
   }).catch(x => none(x.message));
-  else if (e.kind === 'archive') api(`/files/${e.id}/archive`).then(d => { if (alive()) pane.replaceChildren(h('div', { class: 'scroll' }, h('div', { class: 'paper' }, h('p', null, t('nfiles', d.total)), h('ul', { class: 'zip' }, d.items.map(i => h('li', null, h('span', null, i.name), h('small', null, bytes(i.size))))), d.total > d.items.length && h('p', null, t('more_files', d.total - d.items.length))))); }).catch(x => none(x.message));
+  else if (e.kind === 'archive') api(`/files/${e.id}/archive`).then(d => { if (alive()) pane.replaceChildren(scrollBox(e, h('div', { class: 'paper' }, h('p', null, t('nfiles', d.total)), h('ul', { class: 'zip' }, d.items.map(i => h('li', null, h('span', null, i.name), h('small', null, bytes(i.size))))), d.total > d.items.length && h('p', null, t('more_files', d.total - d.items.length))))); }).catch(x => none(x.message));
   else if (e.kind === 'cad' && e.cover) pane.append(h('div', { class: 'cad-view' }, h('img', { src: e.cover.image, alt: e.name, onerror: () => none() }), h('p', { class: 'muted' }, fileIcon(e), t('cad_image', programOf(e)?.[0] || 'CAD'))));
   else none();
 }
-async function showModel(e, pane, tools, fact, alive, none) {
+// A list with several pages has no position: its total would be wrong
+function positionLabel({ files, index, isWholeList }) {
+  if (files.length < 2 || !isWholeList) return false;
+  const number = index + 1;
+  return h('span', { class: 'position', role: 'img', 'aria-label': t('file_position', number, files.length) }, `${number} / ${files.length}`);
+}
+// One row for the main action and Download, the rare actions are in the menu
+function fileActions(e) {
+  const [preferred, ...others] = slicersFor(e), download = downloadLink(e);
+  if (!preferred) download.classList.add('primary');
+  const rare = [...others.map(s => ({ icon: 'print', label: t('open_in', SLICERS[s]), run: () => openSlicer(e, s) })),
+    { icon: 'folder', label: t('open_folder'), run: () => showInFolder(e) }, ...entryActions(e)];
+  return h('div', { class: 'actions' }, preferred && h('button', { type: 'button', class: 'btn primary slicer', onclick: () => openSlicer(e, preferred) }, icon('print'), t('open_in', SLICERS[preferred])),
+    download, actionMenu(t('more_actions', e.name), rare), onPhone && (e.kind === 'mesh' || e.kind === 'gcode') && h('p', { class: 'muted small' }, t('phone_hint')));
+}
+function showInFolder(e) {
+  const folder = '#/o/' + e.parent;
+  closeViewer(true); history.replaceState(null, '', folder); dropWaitingWord(folder); route();
+}
+// The place of the size of a model is there before the model is, so that nothing jumps
+const sizePlace = () => h('div', { class: 'big model-size' }, h('div', null, h('b', null, h('span', null, '\u00a0')), h('span', null, t('dims'))));
+async function showModel(e, { pane, tools, toolRow, size }, fact, alive, none) {
   const busy = h('div', { class: 'spinner', role: 'status', 'aria-label': t('loading') }); pane.append(busy);
   const url = `/api/v1/files/${e.id}/geometry?g=2&v=${e.mtime}`;
   try {
     if (!webglOk()) throw new Error(t('no_preview'));
     const data = await loadGeometry(url); if (!alive()) return data.geo.dispose();
     const s = viewer.stage = new Viewer(pane, { color: prefs.modelColor, dark: isDark() }); s.show(data); busy.remove();
-    const m = data.meta; fact(e.kind === 'gcode' ? 'area' : 'dims', m.size.map(x => nf(x, 1)).join(' × ') + ' mm');
+    const m = data.meta, measures = m.size.map(x => nf(x, 1)).join(' × ') + ' mm';
+    if (size) size.querySelector('b span').textContent = measures; else fact('area', measures);
     const toggle = (label, on, fn) => { const b = h('button', { type: 'button', class: 'btn small', 'aria-pressed': String(on), onclick: () => { on = !on; b.setAttribute('aria-pressed', String(on)); fn(on); } }, label); return b; };
-    tools.append(h('button', { type: 'button', class: 'btn small', onclick: () => s.reset() }, t('reset')), h('button', { type: 'button', class: 'btn small', onclick: () => s.reset(0, 1.5) }, t('top')), toggle(t('grid'), true, x => s.setGrid(x)));
+    toolRow.append(h('button', { type: 'button', class: 'btn small', onclick: () => s.reset() }, t('reset')), h('button', { type: 'button', class: 'btn small', onclick: () => s.reset(0, 1.5) }, t('top')), toggle(t('grid'), true, x => s.setGrid(x)));
     if (e.kind === 'gcode') {
       const ls = s.layers(), out = h('output', null); fact('layers', nf(ls.length));
       const set = i => { s.setEnd(ls[i].end); out.textContent = `${t('layer')} ${i + 1} / ${ls.length} · ${nf(ls[i].z, 2)} mm`; };
       tools.append(h('label', { class: 'layers' }, out, h('input', { type: 'range', min: '0', max: String(ls.length - 1), value: String(ls.length - 1), 'aria-label': t('layer'), oninput: ev => set(+ev.target.value) }))); set(ls.length - 1); return;
     }
     fact('volume', nf(m.vol / 1000, 1) + ' cm³'); fact('triangles', nf(m.tri));
-    tools.append(toggle(t('wire'), false, x => s.setWire(x)));
+    toolRow.append(toggle(t('wire'), false, x => s.setWire(x)));
     if (m.n < m.tri) {
       const full = async () => { btn.disabled = true; btn.textContent = t('loading'); try { const f = await loadGeometry(url + '&full=true'); if (alive()) s.show(f, true); else f.geo.dispose(); btn.remove(); } catch (x) { btn.textContent = x.message; } };
-      const btn = h('button', { type: 'button', class: 'btn small', onclick: full }, t('full_res')); tools.append(btn); if (m.tri <= 1_000_000) full();
+      const btn = h('button', { type: 'button', class: 'btn small', onclick: full }, t('full_res')); toolRow.append(btn); if (m.tri <= 1_000_000) full();
     }
-  } catch (x) { none(x.message); }
+  } catch (x) { if (size) size.remove(); none(x.message); }
 }
 
 // ------------------------------------------------------------ Einstellungen

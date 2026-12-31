@@ -436,7 +436,7 @@ claude mcp add --transport http stl-copilot http://<server-address>:8095/mcp --h
 | The container does not start, "unable to open database file" | The data belongs to another user, for example because `user` was changed later. Enter the original number again. |
 | My folder is missing from the selection | The drive is not shared, see step 2. Then run `docker compose up -d`. Otherwise the user from `user` has no read access. |
 | The description cannot be saved | The user from `user` may not write to the folder, or it is mounted with `:ro`. |
-| New files are missing | Click the arrow icon at the top to scan again. |
+| New files are missing | Scan again: in a wide window click the arrow icon at the top, in a narrow one choose **Rescan folders** in the menu. |
 | The preview takes a long time | The 3D data is prepared the first time; after that it is fast. |
 | The slicer does not open | The slicer must be installed on this PC. For OrcaSlicer, switch on the link association. |
 | The slicer opens but loads nothing | The PC cannot reach the server under this address. Enter the right one under **Settings → System**. |
