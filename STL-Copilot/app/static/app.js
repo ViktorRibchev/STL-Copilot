@@ -517,7 +517,7 @@ const openSlicer = guard(async (e, which) => {
   if (e.kind === 'mesh' && which === 'bambu' && e.ext !== '.3mf') toast(t('slicer_prep'));
   const r = await api(`/files/${e.id}/slicer`, { method: 'POST', body: { slicer: which } });
   location.href = r.open;
-  toast(t('slicer_sent', SLICERS[which]), { action: h('a', { href: '#/hilfe', onclick: () => closeViewer() }, t('slicer_help')) });
+  toast(t('slicer_sent', SLICERS[which]), { action: h('a', { href: '#/hilfe', onclick: leaveViewerByLink }, t('slicer_help')) });
 });
 const downloadUrl = e => `/api/v1/${e.is_dir ? 'folders' : 'files'}/${e.id}/download`;
 const deleteFile = guard(async e => {
@@ -1084,6 +1084,7 @@ function showFile() {
   // An answer for a file that was left is dropped, also when the same file is shown again by then
   const shown = v.shown = {}, alive = () => viewer === v && v.shown === shown;
   const pane = h('div', { class: 'pane' }), toolRow = h('div', { class: 'tool-row' }), tools = h('div', { class: 'pane-tools' }, toolRow);
+  markWhileMoreFollows(toolRow); revealOnKeyboardFocus(toolRow);
   const info = h('dl', { class: 'info' }), print = h('section', { class: 'print-info' }), origin = h('section', { class: 'origin' });
   const size = e.kind === 'mesh' && sizePlace();
   const fact = (k, val) => info.append(h('dt', null, t(k)), h('dd', null, val));
@@ -1112,6 +1113,18 @@ function showFile() {
   else if (e.kind === 'cad' && e.cover) pane.append(h('div', { class: 'cad-view' }, h('img', { src: e.cover.image, alt: e.name, onerror: () => none() }), h('p', { class: 'muted' }, fileIcon(e), t('cad_image', programOf(e)?.[0] || 'CAD'))));
   else none();
 }
+// A row that scrolls sideways shows no bar, so the style fades its end while something follows there
+function markWhileMoreFollows(row) {
+  const mark = () => row.classList.toggle('more-follows', row.scrollWidth - row.clientWidth - row.scrollLeft > 1);
+  row.addEventListener('scroll', mark);
+  new ResizeObserver(mark).observe(row);
+  new MutationObserver(mark).observe(row, { childList: true, subtree: true });
+}
+// The browser leaves a focused button where it is while it is in the row, also under the fade. scrollIntoView
+// keeps to the scroll padding of the style. Not for a pointer: the button would move away from under it
+function revealOnKeyboardFocus(row) {
+  row.addEventListener('focusin', ({ target }) => { if (target.matches(':focus-visible')) target.scrollIntoView({ block: 'nearest', inline: 'nearest' }); });
+}
 // A list with several pages has no position: its total would be wrong
 function positionLabel({ files, index, isWholeList }) {
   if (files.length < 2 || !isWholeList) return false;
@@ -1127,18 +1140,31 @@ function fileActions(e) {
   return h('div', { class: 'actions' }, preferred && h('button', { type: 'button', class: 'btn primary slicer', onclick: () => openSlicer(e, preferred) }, icon('print'), t('open_in', SLICERS[preferred])),
     download, actionMenu(t('more_actions', e.name), rare), onPhone && (e.kind === 'mesh' || e.kind === 'gcode') && h('p', { class: 'muted small' }, t('phone_hint')));
 }
-function showInFolder(e) {
-  const folder = '#/o/' + e.parent;
-  closeViewer(true); history.replaceState(null, '', folder); dropWaitingWord(folder); route();
+function showInFolder(e) { leaveViewerFor('#/o/' + e.parent); }
+// The page takes the history step of the large view. closeViewer() would step back and undo the way to it
+function leaveViewerFor(address) {
+  closeViewer(true); history.replaceState(null, '', address); dropWaitingWord(address); route();
 }
+// Without a large view, and for a new tab or window, the link stays a plain link
+function leaveViewerByLink(click) {
+  if (!viewer || opensElsewhere(click)) return;
+  click.preventDefault(); leaveViewerFor(click.currentTarget.getAttribute('href'));
+}
+// A failed request without a code of the server only has its HTTP status, which says nothing to the user
+const loadErrorText = error => errText(/^\d+$/.test(error.message) ? 'netz' : error.message);
+// fetch() rejects with a TypeError when the connection is lost, in other words in every browser
+const fetchGeometry = url => loadGeometry(url).catch(error => { throw error instanceof TypeError ? new Error('netz') : error; });
 // The place of the size of a model is there before the model is, so that nothing jumps
 const sizePlace = () => h('div', { class: 'big model-size' }, h('div', null, h('b', null, h('span', null, '\u00a0')), h('span', null, t('dims'))));
+// The style gives the element the width of its widest text, so that the slider beside it does not move under the
+// finger. The digits are tabular: texts that differ only in their digits are equally wide
+const reserveWidestText = (element, texts) => { element.dataset.widest = [...new Set(texts.map(x => x.replace(/\d/g, '0')))].join('\n'); };
 async function showModel(e, { pane, tools, toolRow, size }, fact, alive, none) {
   const busy = h('div', { class: 'spinner', role: 'status', 'aria-label': t('loading') }); pane.append(busy);
   const url = `/api/v1/files/${e.id}/geometry?g=2&v=${e.mtime}`;
   try {
     if (!webglOk()) throw new Error(t('no_preview'));
-    const data = await loadGeometry(url); if (!alive()) return data.geo.dispose();
+    const data = await fetchGeometry(url); if (!alive()) return data.geo.dispose();
     const s = viewer.stage = new Viewer(pane, { color: prefs.modelColor, dark: isDark() }); s.show(data); busy.remove();
     const m = data.meta, measures = m.size.map(x => nf(x, 1)).join(' × ') + ' mm';
     if (size) size.querySelector('b span').textContent = measures; else fact('area', measures);
@@ -1146,16 +1172,18 @@ async function showModel(e, { pane, tools, toolRow, size }, fact, alive, none) {
     toolRow.append(h('button', { type: 'button', class: 'btn small', onclick: () => s.reset() }, t('reset')), h('button', { type: 'button', class: 'btn small', onclick: () => s.reset(0, 1.5) }, t('top')), toggle(t('grid'), true, x => s.setGrid(x)));
     if (e.kind === 'gcode') {
       const ls = s.layers(), out = h('output', null); fact('layers', nf(ls.length));
-      const set = i => { s.setEnd(ls[i].end); out.textContent = `${t('layer')} ${i + 1} / ${ls.length} · ${nf(ls[i].z, 2)} mm`; };
+      const layerText = i => `${t('layer')} ${i + 1} / ${ls.length} · ${nf(ls[i].z, 2)} mm`;
+      const set = i => { s.setEnd(ls[i].end); out.textContent = layerText(i); };
+      reserveWidestText(out, ls.map((_, i) => layerText(i)));
       tools.append(h('label', { class: 'layers' }, out, h('input', { type: 'range', min: '0', max: String(ls.length - 1), value: String(ls.length - 1), 'aria-label': t('layer'), oninput: ev => set(+ev.target.value) }))); set(ls.length - 1); return;
     }
     fact('volume', nf(m.vol / 1000, 1) + ' cm³'); fact('triangles', nf(m.tri));
     toolRow.append(toggle(t('wire'), false, x => s.setWire(x)));
     if (m.n < m.tri) {
-      const full = async () => { btn.disabled = true; btn.textContent = t('loading'); try { const f = await loadGeometry(url + '&full=true'); if (alive()) s.show(f, true); else f.geo.dispose(); btn.remove(); } catch (x) { btn.textContent = x.message; } };
+      const full = async () => { btn.disabled = true; btn.textContent = t('loading'); try { const f = await fetchGeometry(url + '&full=true'); if (alive()) s.show(f, true); else f.geo.dispose(); btn.remove(); } catch (x) { btn.textContent = loadErrorText(x); } };
       const btn = h('button', { type: 'button', class: 'btn small', onclick: full }, t('full_res')); toolRow.append(btn); if (m.tri <= 1_000_000) full();
     }
-  } catch (x) { if (size) size.remove(); none(x.message); }
+  } catch (x) { if (size) size.remove(); none(loadErrorText(x)); }
 }
 
 // ------------------------------------------------------------ Einstellungen
