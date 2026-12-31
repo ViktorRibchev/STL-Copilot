@@ -2003,3 +2003,21 @@ def test_a_menu_is_never_seen_away_from_its_button(page):
         expect(open_menu(page).get_by_role("button").first).to_be_focused()
         page.keyboard.press("Escape")
         expect(open_menu(page)).to_have_count(0)
+
+
+def test_back_returns_to_the_same_place_below_a_long_description(sized_page, scrap_library):
+    scrap_library("Scrap back", *(f"part{number}.stl" for number in range(12)))
+    write_description(sized_page(), "Scrap back", LONG_TEXT)
+    page = sized_page(viewport={"width": 1280, "height": 500})
+    open_folder(page, "Scrap back")
+    expect_cut(page)
+    page.evaluate("scrollTo(0, 450)")
+    place = top_of(entry(page, "part8.stl"))
+
+    page.get_by_role("link", name="Projects", exact=True).click()
+    expect(heading(page, "Projects")).to_be_visible()
+    page.go_back()
+
+    expect_cut(page)
+    wait_two_frames(page)
+    assert top_of(entry(page, "part8.stl")) == place
