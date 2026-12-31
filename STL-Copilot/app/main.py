@@ -379,11 +379,16 @@ async def upload_file(eid: int, request: Request, name: str = PathParam(max_leng
     return await store(eid, name, request)
 
 
+MAX_FILE_NAME_BYTES = 255  # limit of the file system; the API counts characters, not bytes
+
+
 def upload_target(eid, name):
     if desktop.active:
         raise HTTPException(404, "nicht_gefunden")
     if scanner.classify(name)[0] == "other":
         raise HTTPException(415, "dateityp")
+    if len(name.encode()) > MAX_FILE_NAME_BYTES:
+        raise HTTPException(400, "name_zu_lang")
     target = disk(entry(eid, True)) / name
     if target.exists():
         raise HTTPException(409, "datei_schon_da")

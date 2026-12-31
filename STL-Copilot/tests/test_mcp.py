@@ -60,6 +60,9 @@ def test_mcp(env):  # noqa: F811
     assert (root / "Миниатюри" / "Части").is_dir() and tool("create_folder", "verwalten", name="../x")[1]
     links = tool("get_upload_links", "verwalten", folder_id=parts, file_names=["Дракон 1's.stl", "virus.exe"])[0]
     assert links[1]["error"] == "dateityp" and tool("get_upload_links", "verwalten", folder_id=parts, file_names=["../a.stl"])[1]
+    names = ["kurz.stl", "щ" * 126 + ".stl"]
+    mixed = tool("get_upload_links", "verwalten", folder_id=parts, file_names=names)[0]
+    assert "url" in mixed[0] and mixed[1] == {"file_name": names[1], "error": "name_zu_lang"}
     url = links[0]["url"].split("://", 1)[1].split("/", 1)[1]
     assert "'" not in url
     assert c.put("/" + url.replace("/neu/", "/neu/x"), content=b"x").status_code == 403

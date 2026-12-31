@@ -123,6 +123,7 @@ const T = {
   upload_run: [(n, all) => `Datei ${n} von ${all} wird hochgeladen …`, (n, all) => `Uploading file ${n} of ${all} …`],
   upload_done: [(name, n) => `Hochgeladen in „${name}“: ${n}`, (name, n) => `Uploaded to “${name}”: ${n}`],
   e_dateityp: ['Dieser Dateityp wird nicht unterstützt.', 'This file type is not supported.'], e_datei_schon_da: ['Diese Datei gibt es schon.', 'This file already exists.'],
+  e_name_zu_lang: ['Der Dateiname ist zu lang.', 'The file name is too long.'],
   e_bibliothek_schon_da: ['Einen Ordner mit diesem Namen gibt es schon. Bitte wähle einen anderen.', 'A folder with this name already exists. Please choose another name.'],
   e_dateiname: ['Der Name ist nicht erlaubt: keine Sonderzeichen wie / : * ? und kein Punkt am Anfang oder Ende.', 'This name is not allowed: no characters such as / : * ? and no dot at the start or end.'],
   e_kein_helfer: ['Der Update-Helfer antwortet nicht.', 'The update helper is not responding.'],
