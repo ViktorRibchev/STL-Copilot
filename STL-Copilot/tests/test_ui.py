@@ -1,4 +1,5 @@
 """Browser tests for the main flows of the interface. Skipped when Playwright is not installed."""
+import base64
 import io
 import os
 import re
@@ -3894,3 +3895,128 @@ def test_a_wrapping_size_moves_nothing_when_it_arrives(gl_page, folder_of, width
     after = box_of(facts)
     assert (after["x"], after["y"]) == (before["x"], before["y"])
     assert model_size(page).evaluate("b => b.scrollWidth <= b.clientWidth")
+
+
+# Enough to go round the large view more than once, whatever file it shows
+ROUND_PRESSES = 30
+LINKED_TEXT = "[link](https://example.org)\n\n" + "PETG\n\n" * 300
+FOCUS_IS_NOT_BEHIND = "() => document.activeElement === document.body || !!document.activeElement.closest('.viewer')"
+FOCUSED_NAME = "() => document.activeElement.getAttribute('aria-label') || document.activeElement.textContent"
+RECORD_WEBM = """async () => {
+    const canvas = Object.assign(document.createElement('canvas'), { width: 64, height: 64 });
+    const recorder = new MediaRecorder(canvas.captureStream(), { mimeType: 'video/webm' }), chunks = [];
+    recorder.ondataavailable = event => chunks.push(event.data);
+    const stopped = new Promise(resolve => recorder.onstop = resolve);
+    recorder.start();
+    for (let frame = 0; frame < 10; frame++) {
+        canvas.getContext('2d').fillRect(frame, frame, 8, 8);
+        await new Promise(resolve => setTimeout(resolve, 40));
+    }
+    recorder.stop(); await stopped;
+    const bytes = new Uint8Array(await new Blob(chunks).arrayBuffer());
+    return btoa(String.fromCharCode(...bytes));
+}"""
+
+
+def zip_of_many_files():
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as bundle:
+        for number in range(100):
+            bundle.writestr(f"part_{number}.txt", "x")
+    return archive.getvalue()
+
+
+# file, what the large view shows of it, its content
+ROUND_FILES = {
+    "linked text": ("guide.md", ".md a", lambda page: LINKED_TEXT),
+    "long text": ("long.md", ".md", lambda page: "PETG\n\n" * 300),
+    "short text": ("short.txt", "pre.paper", lambda page: "PETG"),
+    "zip": ("bundle.zip", "ul.zip", lambda page: zip_of_many_files()),
+    "video": ("clip.webm", "video", lambda page: base64.b64decode(page.evaluate(RECORD_WEBM))),
+    "pdf": ("sheet.pdf", "iframe", lambda page: b"%PDF-1.4\n"),
+    "no preview": ("unknown.bin", ".none", lambda page: b"x"),
+}
+
+
+@pytest.mark.parametrize("key", ["Tab", "Shift+Tab"])
+@pytest.mark.parametrize("menu_open", [True, False], ids=["menu", "no menu"])
+@pytest.mark.parametrize("kind", ROUND_FILES)
+def test_the_page_behind_the_large_view_never_gets_the_focus(visitor_of, folder_of, page, kind, menu_open, key):
+    file, shown, content = ROUND_FILES[kind]
+    folder_of("Scrap round", {file: content(page)})
+    reader = visitor_of("leser")
+    view = open_large_view(reader, "Scrap round", file)
+    expect(view.locator(f".pane {shown}")).to_be_visible()
+    if menu_open:
+        view_more(reader, file).click()
+        expect(open_menu(reader)).to_be_visible()
+    visited = []
+
+    for _ in range(ROUND_PRESSES):
+        reader.keyboard.press(key)
+        assert reader.evaluate(FOCUS_IS_NOT_BEHIND), visited
+        visited.append(reader.evaluate(FOCUSED_NAME))
+
+    # Inside a PDF the page gets no keys: going backwards, the browser holds the focus between the frame and itself
+    is_held_by_the_frame = (kind, key) == ("pdf", "Shift+Tab")
+    assert visited.count("Download") > (0 if is_held_by_the_frame else 1), visited
+    if kind == "linked text":
+        assert "link" in visited
+    if kind in ("linked text", "long text", "zip"):
+        assert file in visited, "the scrolling text is a tab stop of its own, named after the file"
+    if menu_open:
+        expect(open_menu(reader)).to_be_visible()
+
+
+def slicer_toast_link(page, file):
+    page.locator(".viewer .actions .slicer").click()
+    link = page.locator("#toasts").get_by_role("link")
+    expect(link).to_be_visible()
+    return link
+
+
+def tab_to(page, locator):
+    for _ in range(ROUND_PRESSES):
+        page.keyboard.press("Tab")
+        if locator.evaluate("element => element === document.activeElement"):
+            return
+    pytest.fail("Tab does not reach the element")
+
+
+def close_by_keyboard_help(page, file):
+    tab_to(page, slicer_toast_link(page, file))
+    page.keyboard.press("Enter")
+
+
+def delete_the_file(page, file):
+    choose_in_view(page, file, "Delete file")
+    click_after_guard(confirmation(page, "Delete file?").get_by_role("button", name="Delete file", exact=True))
+
+
+WAYS_TO_CLOSE = {
+    "close": lambda page, file: page.locator(".viewer .about-top .close").click(),
+    "escape": lambda page, file: page.keyboard.press("Escape"),
+    "back": lambda page, file: page.go_back(),
+    "go to folder": lambda page, file: choose_in_view(page, file, "Go to folder"),
+    "delete": delete_the_file,
+    "help link by mouse": lambda page, file: slicer_toast_link(page, file).click(),
+    "help link by keyboard": close_by_keyboard_help,
+}
+
+
+@pytest.mark.parametrize("way", WAYS_TO_CLOSE)
+def test_the_page_works_again_after_the_large_view_closes(page, folder_of, way):
+    folder_of("Scrap closing", {"part.stl": TRIANGLE_STL})
+    open_large_view(page, "Scrap closing", "part.stl")
+    expect(page.locator("#app")).to_have_attribute("inert", "")
+
+    WAYS_TO_CLOSE[way](page, "part.stl")
+
+    expect(page.locator(".viewer")).to_have_count(0)
+    expect(page.locator("[inert]")).to_have_count(0)
+    if way in ("close", "escape"):
+        expect(entry(page, "part.stl").get_by_role("link").first).to_be_focused()
+    side_link(page, "Overview").click()
+    expect(heading(page, "Libraries")).to_be_visible()
+    page.keyboard.press("Tab")
+    assert page.evaluate("() => !!document.activeElement.closest('#app')")

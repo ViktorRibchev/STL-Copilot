@@ -1037,7 +1037,13 @@ function openViewer(files, index, isWholeList) {
   const last = document.activeElement;
   const dlg = h('div', { class: 'viewer', role: 'dialog', 'aria-modal': 'true', tabIndex: -1 });
   document.body.append(dlg); document.body.classList.add('locked'); clearTimeout(scanTimer);
-  viewer = { dlg, files, index, isWholeList, last, ...largeViewParts(dlg) }; history.pushState({ viewer: true }, ''); showFile(); dlg.focus();
+  viewer = { dlg, files, index, isWholeList, last, ...largeViewParts(dlg), releasePage: blockPageBehind(dlg) }; history.pushState({ viewer: true }, ''); showFile(); dlg.focus();
+}
+// While the large view is open, nothing behind it can take the focus. Dialogs lie above it, and the links of a toast stay usable
+function blockPageBehind(view) {
+  const behind = [...document.body.children].filter(part => part !== view && !part.inert && !part.matches('dialog, #toasts'));
+  behind.forEach(part => { part.inert = true; });
+  return () => behind.forEach(part => { part.inert = false; });
 }
 // These stay while the files change: a screen reader announces a new name only in an element it already knows
 function largeViewParts(dlg) {
@@ -1047,7 +1053,7 @@ function largeViewParts(dlg) {
   return { parts: { stage, about, top, name, details } };
 }
 function closeViewer(fromHistory) {
-  if (!viewer) return; const v = viewer; viewer = null; updateTitle(); v.stage?.dispose(); v.dlg.remove(); document.body.classList.remove('locked'); v.last?.focus?.({ preventScroll: true });
+  if (!viewer) return; const v = viewer; viewer = null; updateTitle(); v.stage?.dispose(); v.dlg.remove(); document.body.classList.remove('locked'); v.releasePage(); v.last?.focus?.({ preventScroll: true });
   if (!fromHistory && history.state?.viewer) history.back();
 }
 addEventListener('popstate', () => { if (viewer) closeViewer(true); });
@@ -1059,16 +1065,20 @@ addEventListener('keydown', e => {
   if (openActionMenu() || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
   if (e.key === 'Escape') closeViewer(); else if (e.key === 'ArrowLeft') step(-1); else if (e.key === 'ArrowRight') step(1);
 });
+const TAB_STOPS = 'button:not(:disabled),a[href],select,input,video,audio,iframe,.scroll';
 function keepTabInside(e, dlg) {
-  const stops = [...dlg.querySelectorAll('button,a[href],select,input,.scroll')].filter(isTabStop), first = stops[0], last = stops.at(-1);
+  // The links of a toast come before the large view in the page, as the browser sees it
+  const stops = [document.getElementById('toasts'), dlg].flatMap(part => [...part.querySelectorAll(TAB_STOPS)]).filter(isTabStop), first = stops[0], last = stops.at(-1);
   if (e.shiftKey && (document.activeElement === first || document.activeElement === dlg)) { e.preventDefault(); last.focus(); }
   else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
 }
-// The entries of a closed menu have no box. The browser also stops at a text that has to be scrolled
-const isTabStop = element => element.getClientRects().length > 0 && (!element.matches('.scroll') || element.scrollHeight > element.clientHeight);
+// The entries of a closed menu have no box
+const isTabStop = element => element.getClientRects().length > 0;
 function step(d) { const n = viewer.index + d; if (n >= 0 && n < viewer.files.length) { viewer.index = n; showFile(); viewer.dlg.focus(); } }
 // The pressed button is drawn anew, or is gone at the end of the list
 function stepByButton(d, button) { step(d); (viewer.dlg.querySelector(button) || viewer.dlg).focus(); }
+// A tab stop of its own: the browser makes a scrolling text one only when it has no link in it
+const scrollBox = (e, ...content) => h('div', { class: 'scroll', tabIndex: 0, role: 'region', 'aria-label': e.name }, ...content);
 function showFile() {
   const v = viewer, e = v.files[v.index], { stage, about, top, name, details } = v.parts; v.stage?.dispose(); v.stage = null;
   // An answer for a file that was left is dropped, also when the same file is shown again by then
@@ -1096,9 +1106,9 @@ function showFile() {
   else if (e.kind === 'audio') pane.append(h('audio', { src: raw, controls: true }));
   else if (e.kind === 'text' || e.kind === 'markdown') api(`/files/${e.id}/text`).then(d => {
     if (!alive()) return; const doc = h(d.html != null ? 'div' : 'pre', { class: d.html != null ? 'paper md' : 'paper' }); if (d.html != null) doc.innerHTML = d.html; else doc.textContent = d.text;
-    pane.replaceChildren(h('div', { class: 'scroll' }, d.cut && h('p', { class: 'muted' }, t('cut')), doc));
+    pane.replaceChildren(scrollBox(e, d.cut && h('p', { class: 'muted' }, t('cut')), doc));
   }).catch(x => none(x.message));
-  else if (e.kind === 'archive') api(`/files/${e.id}/archive`).then(d => { if (alive()) pane.replaceChildren(h('div', { class: 'scroll' }, h('div', { class: 'paper' }, h('p', null, t('nfiles', d.total)), h('ul', { class: 'zip' }, d.items.map(i => h('li', null, h('span', null, i.name), h('small', null, bytes(i.size))))), d.total > d.items.length && h('p', null, t('more_files', d.total - d.items.length))))); }).catch(x => none(x.message));
+  else if (e.kind === 'archive') api(`/files/${e.id}/archive`).then(d => { if (alive()) pane.replaceChildren(scrollBox(e, h('div', { class: 'paper' }, h('p', null, t('nfiles', d.total)), h('ul', { class: 'zip' }, d.items.map(i => h('li', null, h('span', null, i.name), h('small', null, bytes(i.size))))), d.total > d.items.length && h('p', null, t('more_files', d.total - d.items.length))))); }).catch(x => none(x.message));
   else if (e.kind === 'cad' && e.cover) pane.append(h('div', { class: 'cad-view' }, h('img', { src: e.cover.image, alt: e.name, onerror: () => none() }), h('p', { class: 'muted' }, fileIcon(e), t('cad_image', programOf(e)?.[0] || 'CAD'))));
   else none();
 }
