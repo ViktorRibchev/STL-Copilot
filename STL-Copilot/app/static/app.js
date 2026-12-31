@@ -838,7 +838,9 @@ async function route() {
     else if (p[0] === 'entwickler') page = devPage();
     else page = await homePage();
     if (id !== run) return clearCards(page);
+    const wished = takeWishedFocus(page);
     clearCards(main); const stay = scrollY; main.replaceChildren(page); scrollTo(0, same ? stay : y); settled = true;
+    wished?.focus({ preventScroll: true });
     setPageHeading(p.length ? main.querySelector('h1')?.textContent ?? '' : '');
   } catch (e) { if (id === run) { clearCards(main); main.replaceChildren(failureNotice(e.message)); setPageHeading(''); } }
   finally { if (id === run) setBusy(false); }
@@ -959,6 +961,13 @@ function linkSwitch(cls, label, choices) {
   return h('nav', { class: 'segment ' + cls, 'aria-label': label }, choices.map(({ text, change, current }) =>
     searchSwitch(change, { 'aria-current': current }, text)));
 }
+// A pressed control is drawn anew with its results. The focus follows it there, unless it has been moved meanwhile
+let focusWish = null;
+function wishFocusInResults(pressed, findIn) { focusWish = { pressed, findIn }; }
+function takeWishedFocus(page) {
+  const wish = focusWish; focusWish = null;
+  return wish && document.activeElement === wish.pressed ? wish.findIn(page) : null;
+}
 function folderSwitch(params, name) {
   const folder = params.get('from');
   const everywhere = shown => without(shown, ['page', 'under']);
@@ -968,16 +977,24 @@ function folderSwitch(params, name) {
     const next = everywhere(shown); next.set('under', folder); return next;
   };
   const narrowed = params.has('under');
-  return linkSwitch('folder-scope', t('folder'), [
+  const choices = linkSwitch('folder-scope', t('folder'), [
     { text: t('everywhere'), change: everywhere, current: narrowed ? null : 'true' },
     { text: t('in_folder', name), change: inFolder, current: narrowed ? 'true' : null },
   ]);
+  choices.addEventListener('click', click => {
+    const position = [...choices.children].indexOf(click.target.closest('a'));
+    wishFocusInResults(choices.children[position], page => page.querySelectorAll('.folder-scope a')[position]);
+  });
+  return choices;
 }
 function nothingFound(params) {
   const active = FILTER_KEYS.filter(key => params.has(key));
   const onlyFavorites = !params.get('q') && active.join() === 'favorites';
   const unfiltered = shown => without(shown, [...FILTER_KEYS, 'page']);
-  const reset = () => showChangedSearch(unfiltered);
+  const reset = click => {
+    wishFocusInResults(click.currentTarget, page => Object.assign(page.querySelector('h1'), { tabIndex: -1 }));
+    showChangedSearch(unfiltered);
+  };
   return h('div', { class: 'empty' }, h('p', null, t(onlyFavorites ? 'no_favs' : 'no_hits')),
     active.length > 0 && h('button', { type: 'button', class: 'btn', onclick: reset }, t('reset_filters')));
 }

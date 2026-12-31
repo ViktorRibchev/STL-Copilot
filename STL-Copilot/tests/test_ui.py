@@ -3754,3 +3754,45 @@ def test_other_files_open_without_a_place_for_a_size(page, folder_of, file, show
     expect(view.locator(f".pane {shown}")).to_be_visible()
     expect(view.locator(".model-size")).to_have_count(0)
     expect(view.get_by_role("link", name="Download")).to_be_visible()
+
+
+def test_the_folder_switch_keeps_the_focus_on_the_pressed_choice(page, gadgets):
+    search_from_box(page)
+    narrowed = folder_switch(page, "In “Widget box”")
+    narrowed.focus()
+
+    page.keyboard.press("Enter")
+
+    expect_hits(page, BOX_HITS)
+    expect(narrowed).to_be_focused()
+    folder_switch(page, "Everywhere").focus()
+    page.keyboard.press("Enter")
+    expect_hits(page, WIDGET_HITS)
+    expect(folder_switch(page, "Everywhere")).to_be_focused()
+
+
+def test_reset_filters_puts_the_focus_on_the_heading_of_the_results(page, gadgets):
+    page.goto("/#/liste?q=widget&ext=.obj")
+    reset_button(page).focus()
+
+    page.keyboard.press("Enter")
+
+    expect_hits(page, WIDGET_HITS)
+    expect(heading(page, "„widget“")).to_be_focused()
+
+
+@pytest.mark.parametrize("control", ["switch", "reset"])
+def test_new_results_do_not_take_a_focus_that_was_moved(page, gadgets, control):
+    search_from_box(page)
+    if control == "reset":
+        page.goto("/#/liste?q=widget&ext=.obj")
+    pressed = reset_button(page) if control == "reset" else folder_switch(page, "In “Widget box”")
+    pressed.focus()
+    held = hold_results(page, lambda: page.keyboard.press("Enter"))
+    elsewhere = side_link(page, "Overview")
+    elsewhere.focus()
+
+    release(page, held)
+
+    expect_hits(page, WIDGET_HITS if control == "reset" else BOX_HITS)
+    expect(elsewhere).to_be_focused()
