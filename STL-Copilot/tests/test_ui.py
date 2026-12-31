@@ -1338,26 +1338,37 @@ def test_the_menu_in_the_title_of_a_folder(page, folders, actions):
     expect(open_menu(page).get_by_role("button")).to_have_text(actions)
 
 
+@pytest.fixture
+def visitor_of(page, new_page):
+    """Opens the overview for a new account with the given role; the accounts go away afterwards."""
+    names = []
+
+    def open_as(role):
+        account = {"name": f"Visitor {role}", "password": "throwaway-guest-password"}
+        api_post(page, "/users", {**account, "role": role})
+        names.append(account["name"])
+        visitor = new_page()
+        api_post(visitor, "/login", account)
+        api_post(visitor, "/me/password", {"old": account["password"], "new": "another-throwaway-password"})
+        visitor.request.patch("/api/v1/me/prefs", data=START_PREFS, headers=API_HEADERS)
+        visitor.goto("/")
+        return visitor
+
+    yield open_as
+    for user in page.request.get("/api/v1/users").json():
+        if user["name"] in names:
+            page.request.delete(f"/api/v1/users/{user['id']}", headers=API_HEADERS)
+
+
 @pytest.mark.parametrize("role", ["leser", "bearbeiter"])
-def test_others_than_administrators_have_no_menu(page, new_page, role):
-    account = {"name": f"Visitor {role}", "password": "throwaway-guest-password"}
-    api_post(page, "/users", {**account, "role": role})
-    visitor = new_page()
-    api_post(visitor, "/login", account)
-    api_post(visitor, "/me/password", {"old": account["password"], "new": "another-throwaway-password"})
-    visitor.request.patch("/api/v1/me/prefs", data=START_PREFS, headers=API_HEADERS)
-    visitor.goto("/")
-    try:
-        for view in VIEWS:
-            open_folder(visitor, "Workshop", "Bracket project")
-            show_view(visitor, view)
-            expect(visitor.get_by_role("button", name="Add to favourites").first).to_be_visible()
-            expect(visitor.locator(".action-menu")).to_have_count(0)
-            expect(visitor.get_by_role("button", name=re.compile("More actions|Move|Delete"))).to_have_count(0)
-    finally:
-        users = page.request.get("/api/v1/users").json()
-        user_id = next(user["id"] for user in users if user["name"] == account["name"])
-        page.request.delete(f"/api/v1/users/{user_id}", headers=API_HEADERS)
+def test_others_than_administrators_have_no_menu(visitor_of, role):
+    visitor = visitor_of(role)
+    for view in VIEWS:
+        open_folder(visitor, "Workshop", "Bracket project")
+        show_view(visitor, view)
+        expect(visitor.get_by_role("button", name="Add to favourites").first).to_be_visible()
+        expect(visitor.locator(".action-menu")).to_have_count(0)
+        expect(visitor.get_by_role("button", name=re.compile("More actions|Move|Delete"))).to_have_count(0)
 
 
 def expect_inside_window(page, box):
