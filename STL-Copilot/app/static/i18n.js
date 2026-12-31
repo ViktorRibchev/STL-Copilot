@@ -107,6 +107,7 @@ const T = {
   del_file_h: ['Datei löschen?', 'Delete file?'], del_lib_h: ['Bibliothek entfernen?', 'Remove library?'], revoke_h: ['Token sperren?', 'Revoke token?'], del_user_h: ['Benutzer entfernen?', 'Remove user?'],
   del_file: ['Datei löschen', 'Delete file'], del_file_q: [n => `„${n}“ endgültig von der Festplatte löschen? Das lässt sich nicht rückgängig machen.`, n => `Permanently delete “${n}” from disk? This cannot be undone.`],
   deleted: [n => `„${n}“ gelöscht`, n => `“${n}” deleted`],
+  more_actions: [n => `Weitere Aktionen: ${n}`, n => `More actions: ${n}`],
   move: ['Verschieben', 'Move'], move_to: ['Verschieben nach', 'Move to'], move_h: [n => `„${n}“ verschieben`, n => `Move “${n}”`], move_pick: ['Bitte wählen', 'Please choose'], move_here: [n => `Neuer Ordner in „${n}“`, n => `New folder in “${n}”`],
   move_sub: ['Name des neuen Ordners', 'Name of the new folder'], move_sub_opt: ['Dort in einen neuen Ordner (freiwillig)', 'Into a new folder there (optional)'], move_go: ['Verschieben', 'Move'],
   moved: [n => `„${n}“ verschoben`, n => `“${n}” moved`], move_show: ['Anzeigen', 'Show'],

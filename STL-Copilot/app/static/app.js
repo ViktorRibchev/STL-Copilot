@@ -32,6 +32,7 @@ const ICONS = { mail: 'M3.5 6h17v12h-17zM3.5 7l8.5 6.5L20.5 7', check: 'M5 12.5l
   archive: 'M4 4h16v5H4zM5.5 9v11h13V9M10 13h4', cad: 'M4 20L15 9M12 6l6 6M14 4l6 6M4 20h6', other: 'M6 3h8l4 4v14H6zM14 3v4h4',
   clock: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 8v4.500l3 1.800',
   star: 'M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9l-5.2 2.8 1-5.9L3.500 9.700l5.900-.8z', search: 'M10.500 4a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM15.500 15.500L20 20',
+  more: 'M5 10.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zM12 10.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zM19 10.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z',
   move: 'M3 18.500V5.500h6l2 2.500h10v10.500zM8.500 13.500h7M13 11l2.500 2.500L13 16', trash: 'M4 7h16M9 7V4h6v3M6.500 7l1 13h9l1-13M10 11v5M14 11v5', upload: 'M12 15V4M7.500 8.500L12 4l4.500 4.500M5 19.500h14', download: 'M12 4v11M7.500 10.500L12 15l4.500-4.500M5 19.500h14', close: 'M6 6l12 12M18 6L6 18', left: 'M14.500 5.500L8 12l6.500 6.500', right: 'M9.500 5.500L16 12l-6.500 6.500', down: 'M6 9.500l6 6 6-6',
   menu: 'M4 7h16M4 12h16M4 17h16', tree: 'M5 5h6M5 5v13h6M5 11.500h6M14 5h5M14 11.500h5M14 18h5', edit: 'M4 20l1-4.500L16 4.500l3.500 3.500L8.500 19z', refresh: 'M19 12a7 7 0 1 1-2-5l2 2M19 4v5h-5', heart: 'M12 20S4 15 4 9.300A4.300 4.300 0 0 1 12 7a4.300 4.300 0 0 1 8 2.300C20 15 12 20 12 20z',
   kacheln: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z', liste: 'M4 6h16M4 10h16M4 14h16M4 18h16', details: 'M4 5h5v5H4zM4 14h5v5H4zM12 6h8M12 9h5M12 15h8M12 18h5',
@@ -206,7 +207,9 @@ function focusSearchOnSlash(e) {
 }
 function closeOnEscape(e) {
   if (e.key !== 'Escape' || !menu?.isConnected || isDialogOpen()) return;
-  if (!menu.hidden) { setMenuOpen(false); menuButton.focus(); }
+  const actions = openActionMenu();
+  if (actions) { e.preventDefault(); actions.hidePopover(); actionMenuButton(actions).focus(); }
+  else if (!menu.hidden) { setMenuOpen(false); menuButton.focus(); }
   else if (document.body.classList.contains('side-open')) { setTreeOpen(false); treeButton.focus(); }
 }
 document.addEventListener('click', () => { if (menu) setMenuOpen(false); });
@@ -331,14 +334,19 @@ const openSlicer = guard(async (e, which) => {
   toast(t('slicer_sent', SLICERS[which]), { action: h('a', { href: '#/hilfe', onclick: () => closeViewer() }, t('slicer_help')) });
 });
 const downloadUrl = e => `/api/v1/${e.is_dir ? 'folders' : 'files'}/${e.id}/download`;
-const deleteBtn = (e, small) => !e.is_dir && canManage() && h('button', { type: 'button', class: small ? 'icon-btn' : 'btn danger', title: t('del_file'), 'aria-label': `${t('del_file')}: ${e.name}`, onclick: guard(async ev => {
-  ev.stopPropagation(); if (!await confirmDialog({ title: t('del_file_h'), text: t('del_file_q', e.name), action: t('del_file') })) return;
+const deleteBtn = e => !e.is_dir && canManage() && h('button', { type: 'button', class: 'btn danger', title: t('del_file'), 'aria-label': `${t('del_file')}: ${e.name}`, onclick: ev => { ev.stopPropagation(); deleteFile(e); } }, icon('trash'), t('del_file'));
+const deleteFile = guard(async e => {
+  if (!await confirmDialog({ title: t('del_file_h'), text: t('del_file_q', e.name), action: t('del_file') })) return;
   await api('/files/' + e.id, { method: 'DELETE' }); toast(t('deleted', e.name));
   if (viewer) { closeViewer(true); history.replaceState(null, '', location.hash || '#/'); }
   route(); loadTree(); loadStats();
-}) }, icon('trash'), !small && t('del_file'));
+});
 // Datei, Ordner oder Bibliothek in einen anderen Ordner verschieben, auf Wunsch in einen neuen
-const moveBtn = (e, small) => canManage() && h('button', { type: 'button', class: small ? 'icon-btn' : 'btn', title: t('move'), 'aria-label': `${t('move')}: ${e.name}`, onclick: guard(async ev => { ev.stopPropagation(); await moveDialog(e); }) }, icon('move'), !small && t('move'));
+const moveBtn = e => canManage() && h('button', { type: 'button', class: 'btn', title: t('move'), 'aria-label': `${t('move')}: ${e.name}`, onclick: ev => { ev.stopPropagation(); moveEntry(e); } }, icon('move'), t('move'));
+const moveEntry = guard(moveDialog);
+const moveAction = e => ({ icon: 'move', label: t('move'), run: () => moveEntry(e) });
+const deleteAction = e => !e.is_dir && { icon: 'trash', label: t('del_file'), danger: true, run: () => deleteFile(e) };
+const entryActions = e => canManage() ? [moveAction(e), deleteAction(e)] : [];
 async function moveDialog(e) {
   const libs = await api('/folders'), dirs = []; let page = 1, r;
   do { r = await api(`/entries?kind=dir&per_page=200&page=${page++}`); dirs.push(...r.entries); } while (dirs.length < r.total && r.entries.length);
@@ -372,15 +380,15 @@ const deleteLibrary = guard(async (id, name, files, after) => {
   if (!await confirmDialog({ title: t('del_lib_files_h'), text: t('del_lib_files_q', name, nf(files || 0)), action: t('del_lib'), mustType: name })) return;
   await api(`/libraries/${id}?files=true`, { method: 'DELETE' }); toast(t('deleted', name)); after(); loadTree(); loadStats();
 });
-// The red button can appear right where the pointer just clicked, so the rest of a double click must not confirm
+// What has just opened can lie right where the pointer clicked, so the rest of a double click must not choose it
 const DOUBLE_CLICK_GUARD_MS = 500;
+// A click made with the keyboard has a detail of 0; it cannot be half of a double click
+const isRestOfDoubleClick = (click, openedAt) => click.detail !== 0 && click.timeStamp - openedAt < DOUBLE_CLICK_GUARD_MS;
 // Asks before something is lost and resolves with true only for the red button; mustType is a text the user has to enter first
 function confirmDialog({ title, text, action, mustType }) {
   const confirmed = 'confirmed';
   let openedAt;
-  // A click made with the keyboard has a detail of 0; it cannot be half of a double click
-  const isTooEarly = click => click.detail !== 0 && click.timeStamp - openedAt < DOUBLE_CLICK_GUARD_MS;
-  const ok = h('button', { class: 'btn danger solid', value: confirmed, disabled: !!mustType, onclick: click => { if (isTooEarly(click)) click.preventDefault(); } }, action);
+  const ok = h('button', { class: 'btn danger solid', value: confirmed, disabled: !!mustType, onclick: click => { if (isRestOfDoubleClick(click, openedAt)) click.preventDefault(); } }, action);
   const cancel = h('button', { type: 'button', class: 'btn', onclick: () => dlg.close() }, t('cancel'));
   // Nothing entered never confirms, also not for a name that is only spaces
   const isRightText = entered => entered !== '' && entered === mustType.trim();
@@ -401,6 +409,57 @@ function confirmDialog({ title, text, action, mustType }) {
 }
 const downloadLink = (e, small) => h('a', { class: small ? 'icon-btn' : 'btn', href: downloadUrl(e), download: '', title: e.is_dir ? t('download_zip') : t('download'), 'aria-label': e.is_dir ? t('download_zip') : t('download'), onclick: ev => ev.stopPropagation() }, icon('download'), !small && (e.is_dir ? t('download_zip') : t('download')));
 const quickSlice = e => { const [s] = slicersFor(e); return s && iconBtn('print', t('open_in', SLICERS[s]), ev => { ev.preventDefault(); ev.stopPropagation(); openSlicer(e, s); }); };
+
+// ------------------------------------------------------------ Menu of an entry
+const MENU_GAP_PX = 4;
+let menuCount = 0;
+// The button and its menu, or nothing when there is nothing to choose; items are { icon, label, danger, run }, falsy ones are left out
+function actionMenu(label, items) {
+  const offered = items.filter(Boolean);
+  if (!offered.length) return false;
+  let openedAt;
+  const id = 'action-menu-' + ++menuCount;
+  // Safari does not focus a clicked button, and the focus returns to it from the menu and from the dialog
+  const button = iconBtn('more', label, () => button.focus({ preventScroll: true }));
+  button.setAttribute('popovertarget', id);
+  button.setAttribute('aria-expanded', 'false');
+  const choose = (click, run) => {
+    if (isRestOfDoubleClick(click, openedAt)) return;
+    popover.hidePopover(); button.focus({ preventScroll: true }); run();
+  };
+  const popover = h('div', { class: 'action-menu', id, popover: 'auto' }, offered.map((item, index) =>
+    h('button', { type: 'button', class: item.danger ? 'danger' : null, autofocus: index === 0, onclick: click => choose(click, item.run) }, icon(item.icon), item.label)));
+  popover.addEventListener('beforetoggle', change => {
+    if (change.newState === 'open') { openedAt = performance.now(); popover.buttonPlace = button.getBoundingClientRect(); }
+    button.setAttribute('aria-expanded', String(change.newState === 'open'));
+  });
+  popover.addEventListener('toggle', change => { if (change.newState === 'open') placeByButton(popover, button); });
+  return [button, popover];
+}
+// Below the button, above it when there is no room, and always inside the window
+function placeByButton(popover, button) {
+  const at = popover.buttonPlace = button.getBoundingClientRect(), { clientWidth, clientHeight } = document.documentElement;
+  const below = at.bottom + MENU_GAP_PX, above = at.top - MENU_GAP_PX - popover.offsetHeight;
+  const lowest = clientHeight - popover.offsetHeight;
+  popover.style.top = `${Math.max(0, below <= lowest ? below : Math.min(above, lowest))}px`;
+  popover.style.left = `${Math.max(0, Math.min(at.right, clientWidth) - popover.offsetWidth)}px`;
+}
+const openActionMenu = () => document.querySelector('.action-menu:popover-open');
+const actionMenuButton = popover => popover.previousElementSibling;
+// A scroll event can arrive late, for the scroll that brought the button into view before the click; then nothing moved
+function closeActionMenuWhenItsButtonMoves() {
+  const popover = openActionMenu();
+  if (!popover) return;
+  const { x, y } = actionMenuButton(popover).getBoundingClientRect();
+  if (x !== popover.buttonPlace.x || y !== popover.buttonPlace.y) popover.hidePopover();
+}
+function keepActionMenuByItsButton() {
+  const popover = openActionMenu();
+  if (popover) placeByButton(popover, actionMenuButton(popover));
+}
+// A scroll event does not bubble, so it is caught on the way down
+document.addEventListener('scroll', closeActionMenuWhenItsButtonMoves, true);
+addEventListener('resize', keepActionMenuByItsButton);
 
 const duration = s => { const m = Math.max(1, Math.round(s / 60)), d = Math.floor(m / 1440), hh = Math.floor(m % 1440 / 60), mm = m % 60; return [d && d + ' ' + t('u_d'), hh && hh + ' h', (mm || !(d || hh)) && !d && mm + ' min'].filter(Boolean).join(' '); };
 const grams = g => nf(g, g < 100 ? 1 : 0) + ' g';
@@ -537,16 +596,17 @@ function entryList(rows, showPath) {
   const where = e => showPath && e.rel.includes('/') ? e.rel.slice(0, e.rel.lastIndexOf('/')) : '';
   const facts = e => e.is_dir ? (e.models ? t('nmodels', e.models) : t('nfiles', e.files)) : bytes(e.size);
   const pub = e => e.published && h('span', { class: 'tag pub' }, icon('check'), t('mw_tag'));
+  const tools = e => [starBtn(e), quickSlice(e), downloadLink(e, true), actionMenu(t('more_actions', e.name), entryActions(e))];
   if (v === 'kacheln') return h('div', { class: 'grid' }, rows.map(e => h('article', { class: 'card' + (e.is_dir ? ' dir' : '') },
     link(e, 'card-link', thumbArea(e), h('div', { class: 'card-text' }, h('h3', { title: e.name }, e.name), where(e) && h('p', { class: 'where' }, where(e)), e.is_dir && e.teaser && h('p', { class: 'teaser' }, e.teaser),
       h('p', { class: 'facts' }, h('span', { class: 'tag' }, typeName(e)), e.status === 'fehlt' ? h('span', { class: 'bad' }, t('missing')) : facts(e), pub(e)), printLine(e))),
-    h('div', { class: 'card-tools' }, starBtn(e), quickSlice(e), downloadLink(e, true), moveBtn(e, true), deleteBtn(e, true)))));
+    h('div', { class: 'card-tools' }, tools(e)))));
   if (v === 'details') return h('div', { class: 'rows' }, rows.map(e => h('article', { class: 'row' }, link(e, 'row-link', thumbArea(e, 'stage mini'),
     h('div', { class: 'row-text' }, h('h3', null, e.name), where(e) && h('p', { class: 'where' }, where(e)), e.teaser && h('p', { class: 'teaser' }, e.teaser),
       h('p', { class: 'facts' }, h('span', { class: 'tag' }, typeName(e)), e.is_dir ? [h('span', null, t('nmodels', e.models)), h('span', null, t('nfiles', e.files))] : '', h('span', null, bytes(e.size)), h('span', null, date(e.mtime)), pub(e), h('span', { class: 'dims' })), printLine(e))),
-  h('div', { class: 'row-tools' }, starBtn(e), quickSlice(e), downloadLink(e, true), moveBtn(e, true), deleteBtn(e, true)))));
+  h('div', { class: 'row-tools' }, tools(e)))));
   return h('div', { class: 'table-wrap' }, h('table', { class: 'list' }, h('thead', null, h('tr', null, h('th', null, t('name')), h('th', null, t('type')), h('th', { class: 'num' }, t('size')), h('th', { class: 'num' }, t('changed')), h('th', null))),
-    h('tbody', null, rows.map(e => h('tr', null, h('td', null, link(e, 'name', fileIcon(e), h('span', null, e.name, where(e) && h('small', null, where(e)), printLine(e)))), h('td', null, typeName(e), pub(e) && [' ', pub(e)]), h('td', { class: 'num' }, bytes(e.size)), h('td', { class: 'num' }, date(e.mtime)), h('td', { class: 'tools' }, starBtn(e), quickSlice(e), downloadLink(e, true), moveBtn(e, true), deleteBtn(e, true)))))));
+    h('tbody', null, rows.map(e => h('tr', null, h('td', null, link(e, 'name', fileIcon(e), h('span', null, e.name, where(e) && h('small', null, where(e)), printLine(e)))), h('td', null, typeName(e), pub(e) && [' ', pub(e)]), h('td', { class: 'num' }, bytes(e.size)), h('td', { class: 'num' }, date(e.mtime)), h('td', { class: 'tools' }, tools(e)))))));
 }
 function viewBar(redraw, reload) {
   const views = h('div', { class: 'segment', role: 'group', 'aria-label': t('view') }, ['kacheln', 'details', 'liste'].map(v => h('button', { type: 'button', title: t('v_' + v), 'aria-label': t('v_' + v), 'aria-pressed': String(prefs.view === v), onclick: ev => {
@@ -624,8 +684,14 @@ async function folderPage(id) {
   const f = data.folder, trail = data.crumbs.slice(0, -1);
   return h('div', null,
     h('nav', { class: 'crumbs', 'aria-label': t('path') }, h('a', { href: '#/' }, t('overview')), trail.map(c => [h('span', null, '/'), h('a', { href: '#/o/' + c.id }, c.name)])),
-    h('div', { class: 'head' }, h('div', { class: 'title' }, h('h1', null, f.name), starBtn(f), moveBtn(f, true), !f.rel && canManage() && iconBtn('trash', t('del_lib'), () => deleteLibrary(f.lib, f.name, f.files, () => { if (/^#?\/?$/.test(location.hash)) route(); else go('#/'); }))), h('div', { class: 'head-tools' }, f.files ? downloadLink(f) : '', viewBar(draw, guard(async () => { data = await api(`/folders/${id}?sort=${prefs.sort}`); draw(); })))),
+    h('div', { class: 'head' }, h('div', { class: 'title' }, h('h1', null, f.name), starBtn(f), actionMenu(t('more_actions', f.name), folderActions(f))), h('div', { class: 'head-tools' }, f.files ? downloadLink(f) : '', viewBar(draw, guard(async () => { data = await api(`/folders/${id}?sort=${prefs.sort}`); draw(); })))),
     h('div', { class: 'folder' }, descriptionBox(f, data.description, data.entries), modelLine(f, data), originLine(f, data.origin), box));
+}
+// The top folder of a library is the library itself, which can be deleted with its files
+function folderActions(folder) {
+  if (!canManage()) return [];
+  const leave = () => { if (/^#?\/?$/.test(location.hash)) route(); else go('#/'); };
+  return [moveAction(folder), !folder.rel && { icon: 'trash', label: t('del_lib'), danger: true, run: () => deleteLibrary(folder.lib, folder.name, folder.files, leave) }];
 }
 function descriptionBox(folder, d, entries) {
   const box = h('section', { class: 'desc' });

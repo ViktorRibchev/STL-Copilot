@@ -34,8 +34,8 @@ All models in the overview rotate when you move the mouse over them or drag them
 ## What this fork adds
 
 - **Upload:** drop files into the window, or use the upload button. They go into the open folder, another library or a new one. Existing files are never overwritten.
-- **Delete:** the bin button deletes a file, or a whole library with its files, from disk for good, after a confirmation.
-- **Organise:** the move button puts a file, a folder or a whole library into another folder, a new folder or a new library, for example Miniatures or Parts. The files really move on disk; favourites stay.
+- **Delete:** **Delete file** or **Delete library and files** in the menu `⋯` deletes a file, or a whole library with its files, from disk for good, after a confirmation.
+- **Organise:** **Move** in the menu `⋯` puts a file, a folder or a whole library into another folder, a new folder or a new library, for example Miniatures or Parts. The files really move on disk; favourites stay.
 - **MCP server** for Claude and other AI programs, see [below](#mcp-for-claude-and-other-ai-programs).
 
 Only administrators can upload, move and delete, and only in the Docker version. For new libraries, `/bibliotheken` must be mounted and writable.
@@ -278,7 +278,7 @@ STL-Copilot moves and renames nothing. It only writes:
 - the description (md file), when you save it in the browser, or a description from MakerWorld, when you ask for it or switch that on
 - files you upload yourself
 
-It only deletes what an administrator deletes with the bin button and confirms, but then for good. With `:ro` after the folder, all of this is ruled out.
+It only deletes what an administrator deletes in the menu `⋯` and confirms, but then for good. With `:ro` after the folder, all of this is ruled out.
 
 ### Access from outside
 
