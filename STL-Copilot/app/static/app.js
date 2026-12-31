@@ -1084,6 +1084,7 @@ function showFile() {
   // An answer for a file that was left is dropped, also when the same file is shown again by then
   const shown = v.shown = {}, alive = () => viewer === v && v.shown === shown;
   const pane = h('div', { class: 'pane' }), toolRow = h('div', { class: 'tool-row' }), tools = h('div', { class: 'pane-tools' }, toolRow);
+  markWhileMoreFollows(toolRow); revealOnKeyboardFocus(toolRow);
   const info = h('dl', { class: 'info' }), print = h('section', { class: 'print-info' }), origin = h('section', { class: 'origin' });
   const size = e.kind === 'mesh' && sizePlace();
   const fact = (k, val) => info.append(h('dt', null, t(k)), h('dd', null, val));
@@ -1112,6 +1113,18 @@ function showFile() {
   else if (e.kind === 'cad' && e.cover) pane.append(h('div', { class: 'cad-view' }, h('img', { src: e.cover.image, alt: e.name, onerror: () => none() }), h('p', { class: 'muted' }, fileIcon(e), t('cad_image', programOf(e)?.[0] || 'CAD'))));
   else none();
 }
+// A row that scrolls sideways shows no bar, so the style fades its end while something follows there
+function markWhileMoreFollows(row) {
+  const mark = () => row.classList.toggle('more-follows', row.scrollWidth - row.clientWidth - row.scrollLeft > 1);
+  row.addEventListener('scroll', mark);
+  new ResizeObserver(mark).observe(row);
+  new MutationObserver(mark).observe(row, { childList: true, subtree: true });
+}
+// The browser leaves a focused button where it is while it is in the row, also under the fade. scrollIntoView
+// keeps to the scroll padding of the style. Not for a pointer: the button would move away from under it
+function revealOnKeyboardFocus(row) {
+  row.addEventListener('focusin', ({ target }) => { if (target.matches(':focus-visible')) target.scrollIntoView({ block: 'nearest', inline: 'nearest' }); });
+}
 // A list with several pages has no position: its total would be wrong
 function positionLabel({ files, index, isWholeList }) {
   if (files.length < 2 || !isWholeList) return false;
@@ -1131,6 +1144,8 @@ function showInFolder(e) {
   const folder = '#/o/' + e.parent;
   closeViewer(true); history.replaceState(null, '', folder); dropWaitingWord(folder); route();
 }
+// A failed request without a code of the server only has its HTTP status, which says nothing to the user
+const loadErrorText = error => errText(/^\d+$/.test(error.message) ? 'netz' : error.message);
 // The place of the size of a model is there before the model is, so that nothing jumps
 const sizePlace = () => h('div', { class: 'big model-size' }, h('div', null, h('b', null, h('span', null, '\u00a0')), h('span', null, t('dims'))));
 async function showModel(e, { pane, tools, toolRow, size }, fact, alive, none) {
@@ -1152,10 +1167,10 @@ async function showModel(e, { pane, tools, toolRow, size }, fact, alive, none) {
     fact('volume', nf(m.vol / 1000, 1) + ' cm³'); fact('triangles', nf(m.tri));
     toolRow.append(toggle(t('wire'), false, x => s.setWire(x)));
     if (m.n < m.tri) {
-      const full = async () => { btn.disabled = true; btn.textContent = t('loading'); try { const f = await loadGeometry(url + '&full=true'); if (alive()) s.show(f, true); else f.geo.dispose(); btn.remove(); } catch (x) { btn.textContent = x.message; } };
+      const full = async () => { btn.disabled = true; btn.textContent = t('loading'); try { const f = await loadGeometry(url + '&full=true'); if (alive()) s.show(f, true); else f.geo.dispose(); btn.remove(); } catch (x) { btn.textContent = loadErrorText(x); } };
       const btn = h('button', { type: 'button', class: 'btn small', onclick: full }, t('full_res')); toolRow.append(btn); if (m.tri <= 1_000_000) full();
     }
-  } catch (x) { if (size) size.remove(); none(x.message); }
+  } catch (x) { if (size) size.remove(); none(loadErrorText(x)); }
 }
 
 // ------------------------------------------------------------ Einstellungen

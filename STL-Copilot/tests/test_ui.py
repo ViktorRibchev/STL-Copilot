@@ -1,6 +1,8 @@
 """Browser tests for the main flows of the interface. Skipped when Playwright is not installed."""
 import base64
 import io
+import itertools
+import json
 import os
 import re
 import shutil
@@ -3866,7 +3868,14 @@ def test_on_a_held_sideways_phone_the_slider_ends_change_the_layer(gl_page, fold
     expect(view).to_be_visible()
     for button in (nav_button(page, "Previous"), nav_button(page, "Next")):
         assert not overlap(box_of(button), box_of(slider))
-    assert box_of(text)["y"] + box_of(text)["height"] <= box_of(slider)["y"]
+    assert box_of(text)["x"] + box_of(text)["width"] <= box_of(slider)["x"]
+    assert box_of(text)["y"] < box_of(slider)["y"] + box_of(slider)["height"]
+    assert box_of(slider)["y"] < box_of(text)["y"] + box_of(text)["height"]
+    assert box_of(slider)["width"] >= MIN_SLIDER_WIDTH_PX
+    controls = [text, slider, view.locator(".about-top .star"), view.locator(".about-top .close"), position(page, 2, 3),
+                *view.locator(".tool-row").get_by_role("button").all()]
+    for first, second in itertools.combinations(controls, 2):
+        assert not overlap(box_of(first), box_of(second))
     for button in view.locator(".tool-row").get_by_role("button").all():
         button.scroll_into_view_if_needed()
         assert button.evaluate("""b => { const r = b.getBoundingClientRect();
@@ -3897,6 +3906,7 @@ def test_a_wrapping_size_moves_nothing_when_it_arrives(gl_page, folder_of, width
     assert model_size(page).evaluate("b => b.scrollWidth <= b.clientWidth")
 
 
+MIN_SLIDER_WIDTH_PX = 160
 # Enough to go round the large view more than once, whatever file it shows
 ROUND_PRESSES = 30
 LINKED_TEXT = "[link](https://example.org)\n\n" + "PETG\n\n" * 300
@@ -4020,3 +4030,200 @@ def test_the_page_works_again_after_the_large_view_closes(page, folder_of, way):
     expect(heading(page, "Libraries")).to_be_visible()
     page.keyboard.press("Tab")
     assert page.evaluate("() => !!document.activeElement.closest('#app')")
+
+
+def test_in_a_low_narrow_view_the_layer_text_stays_above_the_slider(gl_page, folder_of):
+    folder_of("Scrap low", {"a.gcode": GCODE, "b.gcode": GCODE})
+    page = gl_page(viewport={"width": 360, "height": 400}, has_touch=True, is_mobile=True)
+    view = open_large_view(page, "Scrap low", "a.gcode")
+    text, slider = view.locator(".layers output"), view.locator(".layers input")
+    expect(text).to_have_text("Layer 4 / 4 · 0.8 mm")
+
+    assert box_of(text)["y"] + box_of(text)["height"] <= box_of(slider)["y"]
+    assert box_of(slider)["width"] >= MIN_SLIDER_WIDTH_PX
+    assert not overlap(box_of(nav_button(page, "Next")), box_of(slider))
+
+
+FADE_PX = 28
+# Outline and offset of the focus ring
+FOCUS_RING_PX = 4
+# The border and padding above the name
+PANEL_TOP_SPACE_PX = 12
+FADED = re.compile(rf"calc\(100% - {FADE_PX}px\)")
+
+
+def open_third_of_seven(gl_page, folder_of, **options):
+    folder_of("Scrap chip", {name: TALL_STL for name in SEVEN_FILES})
+    page = gl_page(**options)
+    view = open_large_view(page, "Scrap chip", "part_3.stl")
+    expect(model_size(page)).to_have_text("20 × 30 × 40 mm")
+    return page, view
+
+
+def on_a_phone(viewport):
+    return {"viewport": viewport, "has_touch": True, "is_mobile": True}
+
+
+@pytest.mark.parametrize("viewport", [PHONE, NARROW_PHONE], ids=["390", "320"])
+def test_on_a_phone_the_position_lies_on_the_model_between_star_and_close(gl_page, folder_of, viewport):
+    page, view = open_third_of_seven(gl_page, folder_of, **on_a_phone(viewport))
+    counter, model = box_of(position(page, 3, 7)), box_of(view.locator(".pane-wrap"))
+    star, close = box_of(view.locator(".about-top .star")), box_of(view.locator(".about-top .close"))
+
+    assert counter["y"] + counter["height"] <= model["height"]
+    assert star["x"] + star["width"] < counter["x"] and counter["x"] + counter["width"] < close["x"]
+    assert abs(counter["x"] + counter["width"] / 2 - viewport["width"] / 2) <= 1
+    expect(position(page, 3, 7)).not_to_have_css("background-color", "rgba(0, 0, 0, 0)")
+    # The panel begins with the name
+    assert box_of(view.locator("h2"))["y"] - box_of(view.locator(".about"))["y"] <= PANEL_TOP_SPACE_PX
+
+    view.locator(".about").evaluate("about => about.scrollTo(0, about.scrollHeight)")
+
+    assert view.locator(".about").evaluate("about => about.scrollTop") > 0
+    assert box_of(position(page, 3, 7)) == counter
+
+    nav_button(page, "Next").click()
+
+    expect(position(page, 4, 7)).to_be_visible()
+
+
+def test_on_a_phone_a_drag_that_begins_on_the_position_turns_the_model(gl_page, folder_of):
+    page, view = open_third_of_seven(gl_page, folder_of, **on_a_phone(PHONE))
+    counter, pane = box_of(position(page, 3, 7)), box_of(view.locator(".pane"))
+    # Without the chip and the buttons: a drag that the chip takes selects its text, which changes pixels too
+    model = {"x": pane["x"], "y": pane["y"] + pane["height"] / 4, "width": pane["width"], "height": pane["height"] / 2}
+    wait_two_frames(page)
+    before = page.screenshot(clip=model)
+
+    page.mouse.move(counter["x"] + counter["width"] / 2, counter["y"] + counter["height"] / 2)
+    page.mouse.down()
+    page.mouse.move(counter["x"] + 120, counter["y"] + 80, steps=8)
+    page.mouse.up()
+    wait_two_frames(page)
+
+    assert page.screenshot(clip=model) != before
+
+
+def test_on_a_phone_a_single_file_has_no_position(sized_page, folder_of):
+    folder_of("Scrap alone", {"only.stl": TRIANGLE_STL})
+    page = sized_page(**on_a_phone(PHONE))
+
+    view = open_large_view(page, "Scrap alone", "only.stl")
+
+    expect(view.locator(".about-top .close")).to_be_visible()
+    expect(view.locator(".position")).to_have_count(0)
+
+
+def test_on_the_desktop_the_position_stays_in_the_panel_and_nothing_fades(gl_page, folder_of):
+    page, view = open_third_of_seven(gl_page, folder_of)
+    counter, about = box_of(position(page, 3, 7)), box_of(view.locator(".about"))
+    star, close = box_of(view.locator(".about-top .star")), box_of(view.locator(".about-top .close"))
+
+    assert about["x"] <= star["x"] < counter["x"] < close["x"]
+    assert star["y"] <= counter["y"] and counter["y"] + counter["height"] <= star["y"] + star["height"]
+    expect(position(page, 3, 7)).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+    expect(view.locator(".tool-row")).to_have_css("mask-image", "none")
+
+
+def open_model_in_german(gl_page, folder_of, viewport):
+    folder_of("Scrap fade", {"tall.stl": TALL_STL})
+    page = gl_page(**on_a_phone(viewport))
+    page.request.patch("/api/v1/me/prefs", data={"lang": "de"}, headers=API_HEADERS)
+    open_large_view(page, "Scrap fade", "tall.stl")
+    expect(model_size(page)).to_have_text(re.compile("mm$"))
+    return page, page.locator(".viewer .tool-row")
+
+
+def test_the_view_buttons_fade_only_while_more_follow(gl_page, folder_of):
+    page, row = open_model_in_german(gl_page, folder_of, NARROW_PHONE)
+    expect(row).to_have_css("mask-image", FADED)
+
+    row.evaluate("row => row.scrollTo(row.scrollWidth, 0)")
+
+    expect(row).to_have_css("mask-image", "none")
+    last, bounds = box_of(row.get_by_role("button").last), box_of(row)
+    assert last["x"] + last["width"] <= bounds["x"] + bounds["width"]
+
+    row.evaluate("row => row.scrollTo(0, 0)")
+    expect(row).to_have_css("mask-image", FADED)
+    page.set_viewport_size({"width": 800, "height": 700})
+    expect(row).to_have_css("mask-image", "none")
+    page.set_viewport_size(NARROW_PHONE)
+    expect(row).to_have_css("mask-image", FADED)
+
+
+def expect_focus_ring_clear_of_the_fade(page, row, button):
+    expect(button).to_be_focused()
+    wait_two_frames(page)
+    ring, bounds = button.bounding_box(), row.bounding_box()
+    fade = 0 if row.evaluate("r => getComputedStyle(r).maskImage") == "none" else FADE_PX
+    assert ring["x"] - FOCUS_RING_PX >= bounds["x"] - 0.5
+    assert ring["x"] + ring["width"] + FOCUS_RING_PX <= bounds["x"] + bounds["width"] - fade + 0.5
+
+
+@pytest.mark.parametrize("width", [320, 340, 360])
+def test_a_view_button_focused_by_keyboard_is_clear_of_the_fade(gl_page, folder_of, width):
+    page, row = open_model_in_german(gl_page, folder_of, {"width": width, "height": 640})
+    buttons = row.get_by_role("button").all()
+    tab_to(page, buttons[0])
+
+    for button in buttons[:-1]:
+        expect_focus_ring_clear_of_the_fade(page, row, button)
+        page.keyboard.press("Tab")
+    for button in reversed(buttons):
+        expect_focus_ring_clear_of_the_fade(page, row, button)
+        page.keyboard.press("Shift+Tab")
+
+
+def open_model_with_failing_geometry(gl_page, folder_of, language, **answer):
+    folder_of("Scrap missing", {"tall.stl": TALL_STL})
+    page = gl_page()
+    page.request.patch("/api/v1/me/prefs", data={"lang": language}, headers=API_HEADERS)
+    page.route(GEOMETRY_REQUEST, lambda route: route.fulfill(**answer))
+    open_large_view(page, "Scrap missing", "tall.stl")
+    return page
+
+
+@pytest.mark.parametrize("language, sentence", [
+    ("de", "Die Datei ist gerade nicht erreichbar."), ("en", "The file is currently not reachable."),
+])
+def test_a_missing_file_is_explained_in_a_sentence(gl_page, folder_of, language, sentence):
+    page = open_model_with_failing_geometry(gl_page, folder_of, language, status=404, json={"detail": "datei_fehlt"})
+
+    expect(page.locator(".viewer .pane .none")).to_have_text(sentence)
+    expect(page.locator(".viewer .model-size")).to_have_count(0)
+
+
+def test_a_status_without_a_code_reads_as_a_failed_connection(gl_page, folder_of):
+    page = open_model_with_failing_geometry(gl_page, folder_of, "en", status=500, body="Internal Server Error")
+
+    expect(page.locator(".viewer .pane .none")).to_have_text("The server is not responding.")
+
+
+def reported_as_simplified(body, triangles):
+    """The same geometry, said to be a simplified one of a model with this many triangles."""
+    length = struct.unpack_from("<I", body, 4)[0]
+    meta = json.dumps({**json.loads(body[8:8 + length]), "tri": triangles}).encode()
+    meta += b" " * (-len(meta) % 4)
+    return body[:4] + struct.pack("<I", len(meta)) + meta + body[8 + length:]
+
+
+@pytest.mark.parametrize("answer, sentence", [
+    ({"status": 404, "json": {"detail": "datei_fehlt"}}, "The file is currently not reachable."),
+    ({"status": 500, "body": "Internal Server Error"}, "The server is not responding."),
+], ids=["code", "no code"])
+def test_a_failed_full_resolution_is_explained_on_its_button(gl_page, folder_of, answer, sentence):
+    folder_of("Scrap full", {"tall.stl": TALL_STL})
+    page = gl_page()
+
+    def serve(route):
+        if "full=true" in route.request.url:
+            return route.fulfill(**answer)
+        route.fulfill(body=reported_as_simplified(route.fetch().body(), 2_000_000))
+
+    page.route(GEOMETRY_REQUEST, serve)
+    view = open_large_view(page, "Scrap full", "tall.stl")
+
+    view.get_by_role("button", name="Full resolution").click()
+
+    expect(view.locator(".tool-row").get_by_role("button", name=sentence)).to_be_visible()
