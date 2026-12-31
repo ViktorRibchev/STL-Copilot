@@ -1152,6 +1152,8 @@ function leaveViewerByLink(click) {
 }
 // A failed request without a code of the server only has its HTTP status, which says nothing to the user
 const loadErrorText = error => errText(/^\d+$/.test(error.message) ? 'netz' : error.message);
+// fetch() rejects with a TypeError when the connection is lost, in other words in every browser
+const fetchGeometry = url => loadGeometry(url).catch(error => { throw error instanceof TypeError ? new Error('netz') : error; });
 // The place of the size of a model is there before the model is, so that nothing jumps
 const sizePlace = () => h('div', { class: 'big model-size' }, h('div', null, h('b', null, h('span', null, '\u00a0')), h('span', null, t('dims'))));
 async function showModel(e, { pane, tools, toolRow, size }, fact, alive, none) {
@@ -1159,7 +1161,7 @@ async function showModel(e, { pane, tools, toolRow, size }, fact, alive, none) {
   const url = `/api/v1/files/${e.id}/geometry?g=2&v=${e.mtime}`;
   try {
     if (!webglOk()) throw new Error(t('no_preview'));
-    const data = await loadGeometry(url); if (!alive()) return data.geo.dispose();
+    const data = await fetchGeometry(url); if (!alive()) return data.geo.dispose();
     const s = viewer.stage = new Viewer(pane, { color: prefs.modelColor, dark: isDark() }); s.show(data); busy.remove();
     const m = data.meta, measures = m.size.map(x => nf(x, 1)).join(' × ') + ' mm';
     if (size) size.querySelector('b span').textContent = measures; else fact('area', measures);
@@ -1173,7 +1175,7 @@ async function showModel(e, { pane, tools, toolRow, size }, fact, alive, none) {
     fact('volume', nf(m.vol / 1000, 1) + ' cm³'); fact('triangles', nf(m.tri));
     toolRow.append(toggle(t('wire'), false, x => s.setWire(x)));
     if (m.n < m.tri) {
-      const full = async () => { btn.disabled = true; btn.textContent = t('loading'); try { const f = await loadGeometry(url + '&full=true'); if (alive()) s.show(f, true); else f.geo.dispose(); btn.remove(); } catch (x) { btn.textContent = loadErrorText(x); } };
+      const full = async () => { btn.disabled = true; btn.textContent = t('loading'); try { const f = await fetchGeometry(url + '&full=true'); if (alive()) s.show(f, true); else f.geo.dispose(); btn.remove(); } catch (x) { btn.textContent = loadErrorText(x); } };
       const btn = h('button', { type: 'button', class: 'btn small', onclick: full }, t('full_res')); toolRow.append(btn); if (m.tri <= 1_000_000) full();
     }
   } catch (x) { if (size) size.remove(); none(loadErrorText(x)); }

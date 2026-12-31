@@ -4229,6 +4229,45 @@ def test_a_failed_full_resolution_is_explained_on_its_button(gl_page, folder_of,
     expect(view.locator(".tool-row").get_by_role("button", name=sentence)).to_be_visible()
 
 
+CONNECTION_LOST = "internetdisconnected"
+NO_CONNECTION = [
+    ("de", "Der Server antwortet nicht.", "Volle Auflösung laden"),
+    ("en", "The server is not responding.", "Load full resolution"),
+]
+
+
+@pytest.mark.parametrize("language, sentence, full_resolution", NO_CONNECTION)
+def test_a_lost_connection_is_explained_in_the_pane(gl_page, folder_of, language, sentence, full_resolution):
+    folder_of("Scrap offline", {"tall.stl": TALL_STL})
+    page = gl_page()
+    page.request.patch("/api/v1/me/prefs", data={"lang": language}, headers=API_HEADERS)
+    page.route(GEOMETRY_REQUEST, lambda route: route.abort(CONNECTION_LOST))
+
+    view = open_large_view(page, "Scrap offline", "tall.stl")
+
+    expect(view.locator(".pane .none")).to_have_text(sentence)
+    expect(view.locator(".model-size")).to_have_count(0)
+
+
+@pytest.mark.parametrize("language, sentence, full_resolution", NO_CONNECTION)
+def test_a_lost_connection_is_explained_on_the_full_resolution_button(gl_page, folder_of, language, sentence, full_resolution):
+    folder_of("Scrap cut off", {"tall.stl": TALL_STL})
+    page = gl_page()
+    page.request.patch("/api/v1/me/prefs", data={"lang": language}, headers=API_HEADERS)
+
+    def serve(route):
+        if "full=true" in route.request.url:
+            return route.abort(CONNECTION_LOST)
+        route.fulfill(body=reported_as_simplified(route.fetch().body(), 2_000_000))
+
+    page.route(GEOMETRY_REQUEST, serve)
+    view = open_large_view(page, "Scrap cut off", "tall.stl")
+
+    view.get_by_role("button", name=full_resolution).click()
+
+    expect(view.locator(".tool-row").get_by_role("button", name=sentence)).to_be_visible()
+
+
 def open_slicer_message(page, folder_of):
     folder_of("Scrap help", {"part.stl": TRIANGLE_STL})
     open_large_view(page, "Scrap help", "part.stl")
