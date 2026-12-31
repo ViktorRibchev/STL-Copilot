@@ -674,6 +674,19 @@ def test_upload(env):
     assert c.post("/api/v1/libraries/new", json={"name": "Eva"}, headers=H).status_code == 403
 
 
+def test_upload_name_up_to_the_file_system_limit(env):
+    c, root, _ = env
+    lid = c.post("/api/v1/libraries/new", json={"name": "Long"}, headers=H).json()["folder"]
+    longest, too_long = "щ" * 125 + "a.stl", "щ" * 126 + ".stl"
+    assert (len(longest.encode()), len(too_long.encode())) == (255, 256)
+    up = f"/api/v1/folders/{lid}/files/"
+    refused = c.put(up + too_long, content=b"x", headers=H)
+    assert (refused.status_code, refused.json()["detail"]) == (400, "name_zu_lang")
+    assert list((root / "Long").iterdir()) == []
+    assert c.put(up + longest, content=b"x", headers=H).status_code == 200
+    assert [p.name for p in (root / "Long").iterdir()] == [longest]
+
+
 def test_delete_file(env):
     c, root, halter = env
     f = find(c, q="teil 2.stl")[0]

@@ -2991,6 +2991,22 @@ def test_the_page_after_an_upload_drops_a_word_that_still_waits(page, gadgets):
     expect(search_box(page)).to_have_value("")
 
 
+@pytest.mark.parametrize("language, upload, explanation", [
+    ("de", "Hochladen", "Der Dateiname ist zu lang."), ("en", "Upload", "The file name is too long.")])
+def test_a_too_long_file_name_is_explained(page, scrap_library, language, upload, explanation):
+    name = "я" * 126 + ".stl"  # 256 bytes in UTF-8, one more than a file name can have
+    scrap_library("Scrap long name")
+    page.request.patch("/api/v1/me/prefs", data={"lang": language}, headers=API_HEADERS)
+    open_folder(page, "Scrap long name")
+
+    with page.expect_file_chooser() as chooser:
+        page.locator("header").get_by_role("button", name=upload).click()
+    chooser.value.set_files({"name": name, "mimeType": "model/stl", "buffer": TRIANGLE_STL.encode()})
+    page.get_by_role("dialog").get_by_role("button", name=upload, exact=True).click()
+
+    expect(page.get_by_role("dialog").get_by_role("alert")).to_have_text(f"{name}: {explanation}")
+
+
 def test_a_deleted_library_leaves_a_newer_page_alone(page, scrap_library):
     scrap_library("Gadgets")
     held = []
