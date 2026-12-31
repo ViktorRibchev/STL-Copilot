@@ -20,6 +20,7 @@ const T = {
   open_in: [s => `In ${s} öffnen`, s => `Open in ${s}`], other_slicer: ['Anderen Slicer wählen', 'Choose another slicer'],
   star: ['Als Favorit merken', 'Add to favourites'], unstar: ['Aus Favoriten entfernen', 'Remove from favourites'],
   open_folder: ['Zum Ordner', 'Go to folder'], close: ['Schließen', 'Close'], prev: ['Vorherige Datei', 'Previous file'], next: ['Nächste Datei', 'Next file'],
+  file_position: [(number, total) => `Datei ${number} von ${total}`, (number, total) => `File ${number} of ${total}`],
   slicer_sent: [s => `${s} wird geöffnet …`, s => `Opening ${s} …`], slicer_prep: ['Datei wird vorbereitet …', 'Preparing file …'],
   print_info: ['Druckangaben', 'Print details'], print_time: ['Druckzeit', 'Print time'], weight: ['Gewicht', 'Weight'], fil_length: ['Filament', 'Filament'], layer_height: ['Schichthöhe', 'Layer height'],
   infill: ['Füllung', 'Infill'], walls: ['Wände', 'Walls'], supports: ['Stützen', 'Supports'], nozzle: ['Düse', 'Nozzle'], bed: ['Druckplatte', 'Build plate'], printer: ['Drucker', 'Printer'], process: ['Druckprofil', 'Print profile'],
