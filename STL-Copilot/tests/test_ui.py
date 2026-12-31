@@ -2550,7 +2550,7 @@ def test_on_a_phone_the_search_field_is_wide_and_readable(sized_page, touch):
 def test_on_a_phone_rescan_is_the_first_entry_of_the_menu(sized_page):
     page = sized_page(viewport=PHONE, has_touch=True)
     page.goto("/")
-    expect(page.locator("header .bar, header").get_by_role("button", name="Rescan folders")).to_have_count(0)
+    expect(page.locator("header").get_by_role("button", name="Rescan folders")).to_have_count(0)
     menu_button(page).click()
     first = page.locator("#account-menu").locator("a:visible, button:visible").first
     expect(first).to_have_text("Rescan folders")

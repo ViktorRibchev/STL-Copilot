@@ -291,8 +291,8 @@ const FILTER_KEYS = ['ext', 'kind', 'favorites', 'projects', 'published', 'under
 const EXCLUSIVE_KEYS = ['ext', 'kind', 'projects', 'published'];
 const listAddress = params => '#/liste?' + params;
 // The parameters of a list, or null when the address is another page
-function listParams(address = currentHash()) {
-  const [path, query] = address.slice(1).split('?');
+function listParams() {
+  const [path, query] = currentHash().slice(1).split('?');
   return path === '/liste' ? new URLSearchParams(query) : null;
 }
 function without(params, keys) { const rest = new URLSearchParams(params); keys.forEach(key => rest.delete(key)); return rest; }
