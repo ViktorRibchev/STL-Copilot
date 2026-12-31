@@ -4289,3 +4289,30 @@ def test_a_help_link_opened_elsewhere_leaves_the_large_view_open(page, folder_of
     assert not page.evaluate("window.isTakenByTheApp")
     expect(page.locator(".viewer")).to_have_count(1)
     assert page.url == address
+
+
+def open_image(sized_page, folder_of, viewport, width, height):
+    folder_of("Scrap image", {"photo.png": png(width, height)})
+    page = sized_page(viewport=viewport)
+    view = open_large_view(page, "Scrap image", "photo.png")
+    image = view.locator(".pane img")
+    expect(image).to_have_js_property("naturalWidth", width)
+    return box_of(image), box_of(view.locator(".pane"))
+
+
+@pytest.mark.parametrize("width, height", [(400, 1600), (1600, 400)], ids=["tall", "wide"])
+@pytest.mark.parametrize("viewport", [SHORT_LANDSCAPES[0], PHONE, DESKTOP_WIDE], ids=["844", "390", "1440"])
+def test_an_image_fits_completely_into_the_pane(sized_page, folder_of, viewport, width, height):
+    image, pane = open_image(sized_page, folder_of, viewport, width, height)
+
+    assert image["x"] >= pane["x"] and image["x"] + image["width"] <= pane["x"] + pane["width"] + 0.5
+    assert image["y"] >= pane["y"] and image["y"] + image["height"] <= pane["y"] + pane["height"] + 0.5
+    assert image["width"] / image["height"] == pytest.approx(width / height, rel=0.01)
+
+
+def test_a_small_image_keeps_its_size_in_the_middle_of_the_pane(sized_page, folder_of):
+    image, pane = open_image(sized_page, folder_of, DESKTOP_WIDE, 120, 80)
+
+    assert (image["width"], image["height"]) == (120, 80)
+    assert image["x"] + image["width"] / 2 == pytest.approx(pane["x"] + pane["width"] / 2, abs=1)
+    assert image["y"] + image["height"] / 2 == pytest.approx(pane["y"] + pane["height"] / 2, abs=1)
