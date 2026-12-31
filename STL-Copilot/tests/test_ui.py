@@ -2799,3 +2799,215 @@ def test_a_click_that_opens_a_new_tab_keeps_the_plain_link(page, gadgets):
     expect_search(opened.value, q="widget", ext=".stl")
     expect_search(page, q="widget")
     expect(search_box(page)).to_have_value("widget_a")
+
+
+def type_without_a_pause(page, word="widget_a"):
+    stop_the_clock(page)
+    search_box(page).fill(word)
+
+
+def click_side_link(page):
+    side_link(page, "Projects").click()
+    expect(heading(page, "Projects")).to_be_visible()
+
+
+def click_folder_tile(page):
+    open_entry(page, "Widget box")
+    expect(heading(page, "Widget box")).to_be_visible()
+
+
+def click_settings(page):
+    menu_button(page).click()
+    page.get_by_role("link", name="Settings").click()
+    expect(heading(page, "Settings")).to_be_visible()
+
+
+def click_the_brand_of_the_page_shown(page):
+    page.locator(".brand").click()
+
+
+@pytest.mark.parametrize("start, leave", [
+    ([], click_side_link), (["Gadgets"], click_folder_tile), ([], click_settings),
+    ([], click_the_brand_of_the_page_shown),
+], ids=["side bar link", "folder tile", "settings", "link to the page shown"])
+def test_a_link_drops_a_waiting_word(page, gadgets, start, leave):
+    open_with_stoppable_clock(page, "/#/")
+    open_folder(page, *start)
+    type_without_a_pause(page)
+
+    leave(page)
+    address = page.url
+    page.clock.run_for(TYPING_PAUSE_MS)
+
+    expect(search_box(page)).to_have_value("")
+    assert page.url == address
+
+
+def test_opening_a_file_drops_a_waiting_word(page, gadgets):
+    open_with_stoppable_clock(page, "/#/liste?q=widget")
+    expect_hits(page, WIDGET_HITS)
+    type_without_a_pause(page)
+
+    open_entry(page, "widget_a.stl")
+    page.clock.run_for(TYPING_PAUSE_MS)
+
+    expect(page.get_by_role("dialog", name="widget_a.stl")).to_be_visible()
+    expect(search_box(page)).to_have_value("widget")
+    expect_search(page, q="widget")
+
+
+def held_return_to_the_folder(page):
+    """Presses Escape in a search from a folder and keeps the question for that folder waiting."""
+    box = search_from_box(page)
+    expect_hits(page, WIDGET_HITS)
+    held = []
+    page.route(FOLDER_NAME_REQUEST, held.append)
+    search_box(page).press("Escape")
+    wait_for_requests(page, held, 1)
+    return box, held
+
+
+def answer(page, request):
+    with page.expect_response(FOLDER_NAME_REQUEST):
+        request.continue_()
+    page.wait_for_timeout(200)
+
+
+def test_a_late_return_to_the_folder_leaves_a_newer_page_alone(page, gadgets):
+    _, held = held_return_to_the_folder(page)
+    click_side_link(page)
+
+    answer(page, held[0])
+
+    expect(heading(page, "Projects")).to_be_visible()
+    expect_search(page, projects="1")
+
+
+def test_a_late_return_to_the_folder_leaves_newer_typing_alone(page, gadgets):
+    page.clock.install()
+    box, held = held_return_to_the_folder(page)
+    type_without_a_pause(page)
+
+    answer(page, held[0])
+
+    expect_search(page, q="widget", **{"from": box})
+    expect(search_box(page)).to_have_value("widget_a")
+    page.clock.run_for(TYPING_PAUSE_MS)
+    expect_search(page, q="widget_a", **{"from": box})
+
+
+def test_a_late_return_to_the_folder_respects_back_and_forward(page, gadgets):
+    box, held = held_return_to_the_folder(page)
+    page.go_back()
+    expect(heading(page, "Widget box")).to_be_visible()
+    page.go_forward()
+    expect_search(page, q="widget", **{"from": box})
+
+    answer(page, held[0])
+
+    expect(heading(page, "„widget“")).to_be_visible()
+    expect_search(page, q="widget", **{"from": box})
+
+
+def test_a_late_return_to_the_folder_respects_a_switch_that_keeps_the_address(page, gadgets):
+    box, held = held_return_to_the_folder(page)
+    folder_switch(page, "Everywhere").click()
+
+    answer(page, held[0])
+
+    expect_search(page, q="widget", **{"from": box})
+    expect(search_box(page)).to_have_value("widget")
+
+
+def test_escape_pressed_twice_goes_back_only_once(page, gadgets):
+    _, held = held_return_to_the_folder(page)
+    search_box(page).press("Escape")
+    wait_for_requests(page, held, 2)
+    # Counts instead of going back, so that no answer can see that an earlier one has already left the page
+    page.evaluate("() => { window.backs = 0; history.back = () => { window.backs += 1; }; }")
+
+    for request in held:
+        answer(page, request)
+
+    assert page.evaluate("window.backs") == 1
+
+
+@pytest.mark.parametrize("click", [{"modifiers": ["Control"]}, {"modifiers": ["Shift"]}, {"button": "middle"}],
+                         ids=["ctrl", "shift", "middle"])
+def test_a_link_opened_elsewhere_leaves_the_waiting_word(page, gadgets, click):
+    open_with_stoppable_clock(page, "/#/")
+    type_without_a_pause(page)
+
+    side_link(page, "Projects").click(**click)
+    page.clock.run_for(TYPING_PAUSE_MS)
+
+    expect_search(page, q="widget_a")
+
+
+def test_a_finished_upload_leaves_a_newer_page_alone(page, gadgets):
+    open_folder(page, "Gadgets", "Widget box")
+    held = []
+    page.route("**/api/v1/folders/*/files/*", held.append)
+    with page.expect_file_chooser() as chooser:
+        page.locator("header").get_by_role("button", name="Upload").click()
+    chooser.value.set_files({"name": "late.stl", "mimeType": "model/stl", "buffer": TRIANGLE_STL.encode()})
+    page.get_by_role("dialog").get_by_role("button", name="Upload").click()
+    wait_for_requests(page, held, 1)
+    page.go_back()
+    expect(heading(page, "Gadgets")).to_be_visible()
+
+    with page.expect_response("**/api/v1/scan"):
+        held[0].continue_()
+
+    expect(page.get_by_role("dialog")).to_have_count(0)
+    page.wait_for_timeout(200)
+    expect(heading(page, "Gadgets")).to_be_visible()
+
+
+def test_the_page_after_an_upload_drops_a_word_that_still_waits(page, gadgets):
+    open_with_stoppable_clock(page, "/#/")
+    open_folder(page, "Gadgets", "Widget box")
+    type_without_a_pause(page)
+
+    with page.expect_file_chooser() as chooser:
+        page.locator("header").get_by_role("button", name="Upload").click()
+    chooser.value.set_files({"name": "late.stl", "mimeType": "model/stl", "buffer": TRIANGLE_STL.encode()})
+    with page.expect_response("**/api/v1/scan"):
+        page.get_by_role("dialog").get_by_role("button", name="Upload").click()
+    expect(page.get_by_role("dialog")).to_have_count(0)
+    page.clock.run_for(TYPING_PAUSE_MS)
+
+    expect(heading(page, "Widget box")).to_be_visible()
+    expect(search_box(page)).to_have_value("")
+
+
+def test_a_deleted_library_leaves_a_newer_page_alone(page, scrap_library):
+    scrap_library("Gadgets")
+    held = []
+    page.route("**/api/v1/libraries/*?files=true", held.append)
+    dialog = ask_to_delete_library(page, "Gadgets")
+    library_name_field(dialog).fill("Gadgets")
+    click_after_guard(delete_library_button(dialog))
+    wait_for_requests(page, held, 1)
+    click_side_link(page)
+
+    with page.expect_response("**/api/v1/libraries/*?files=true"):
+        held[0].continue_()
+    page.wait_for_timeout(200)
+
+    expect(heading(page, "Projects")).to_be_visible()
+
+
+def test_signing_out_drops_a_waiting_word(visitor_of):
+    visitor = visitor_of("leser")
+    visitor.clock.install()
+    visitor.reload()
+    expect(heading(visitor, "Libraries")).to_be_visible()
+    type_without_a_pause(visitor)
+
+    menu_button(visitor).click()
+    visitor.get_by_role("button", name="Sign out").click()
+    expect(visitor.get_by_label("Password")).to_be_visible()
+    visitor.clock.run_for(TYPING_PAUSE_MS)
+
+    assert "liste" not in visitor.url
