@@ -27,6 +27,7 @@ input[type=range],input[type=color]{padding:0;border:0;background:none;accent-co
 .popover>a,.popover>button{display:block;width:100%;padding:9px 11px;border:0;border-radius:6px;background:none;text-align:left;text-decoration:none;cursor:pointer}.popover>a:hover,.popover>button:hover{background:var(--stage)}
 .action-menu{position:fixed;inset:auto;margin:0;min-width:180px;max-width:100vw;max-height:100dvh;overflow:auto;padding:6px;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:var(--radius);box-shadow:0 12px 32px rgba(0,0,0,.25);text-align:left}
 .action-menu button{display:flex;align-items:center;gap:9px;width:100%;padding:8px 11px;border:0;border-radius:6px;background:none;white-space:nowrap;cursor:pointer}.action-menu button:hover{background:var(--stage)}.action-menu .danger{color:var(--bad)}
+.action-menu:not([data-placed]){opacity:0}
 .who{display:flex;justify-content:space-between;gap:8px;padding:8px 11px;border-bottom:1px solid var(--line);margin-bottom:5px}
 .body{display:grid;grid-template-columns:260px minmax(0,1fr)}
 .side{position:sticky;top:57px;height:calc(100vh - 57px);overflow:auto;padding:14px 10px;border-right:1px solid var(--line)}

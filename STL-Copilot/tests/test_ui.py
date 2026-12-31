@@ -1390,7 +1390,7 @@ def resize_window(page, width, height):
 
 
 def placed_menu_box(page):
-    """The menu is visible a moment before it is moved to its button."""
+    """The menu is on the page, still unseen, a moment before it is moved to its button."""
     expect(open_menu(page)).to_be_visible()
     wait_two_frames(page)
     return open_menu(page).bounding_box()
@@ -1974,3 +1974,32 @@ def test_a_long_library_name_does_not_widen_the_settings(sized_page, scrap_libra
 
     expect(row.get_by_label("Exclude (one rule")).to_be_visible()
     expect_no_sideways_scroll(page)
+
+
+# Every frame from the opening on: where the menu is, unless it cannot be seen
+RECORD_MENU_FRAMES = """window.menuFrames = [];
+document.addEventListener('beforetoggle', change => {
+  if (change.newState !== 'open') return;
+  const sample = () => {
+    const menu = document.querySelector('.action-menu:popover-open');
+    if (!menu) return;
+    const { x, y } = menu.getBoundingClientRect();
+    if (getComputedStyle(menu).opacity !== '0') window.menuFrames.push([x, y]);
+    requestAnimationFrame(sample);
+  };
+  requestAnimationFrame(sample);
+}, true);"""
+
+
+def test_a_menu_is_never_seen_away_from_its_button(page):
+    open_folder(page, "Workshop", "Bracket project")
+    page.evaluate(RECORD_MENU_FRAMES)
+
+    for _ in range(2):
+        more_button(page, "bravo.stl").click()
+        box = placed_menu_box(page)
+        frames = page.evaluate("window.menuFrames.splice(0)")
+        assert frames and all(frame == [box["x"], box["y"]] for frame in frames), frames
+        expect(open_menu(page).get_by_role("button").first).to_be_focused()
+        page.keyboard.press("Escape")
+        expect(open_menu(page)).to_have_count(0)

@@ -431,9 +431,11 @@ function actionMenu(label, items) {
     h('button', { type: 'button', class: item.danger ? 'danger' : null, autofocus: index === 0, onclick: click => choose(click, item.run) }, icon(item.icon), item.label)));
   popover.addEventListener('beforetoggle', change => {
     if (change.newState === 'open') { openedAt = performance.now(); popover.buttonPlace = button.getBoundingClientRect(); }
+    else delete popover.dataset.placed;
     button.setAttribute('aria-expanded', String(change.newState === 'open'));
   });
-  popover.addEventListener('toggle', change => { if (change.newState === 'open') placeByButton(popover, button); });
+  // The event comes after the first paint, so style.css keeps the menu unseen until it is by its button
+  popover.addEventListener('toggle', change => { if (change.newState === 'open') { placeByButton(popover, button); popover.dataset.placed = ''; } });
   return [button, popover];
 }
 // Below the button, above it when there is no room, and always inside the window
