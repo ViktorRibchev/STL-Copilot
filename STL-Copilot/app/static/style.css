@@ -1,6 +1,9 @@
 :root{--accent:#f28c1e;--on-accent:#14181d;--card:250px;--bg:#eceff2;--panel:#fff;--stage:#dde2e7;--stage2:#cfd6dd;--line:#ccd3da;--ink:#191e24;--soft:#58636f;--bad:#b3261e;--radius:10px;--grid:rgba(25,30,36,.09);color-scheme:light}
 [data-theme=dark]{--bg:#14181d;--panel:#1c2229;--stage:#232a33;--stage2:#2b343e;--line:#343e49;--ink:#e9edf1;--soft:#9ba7b4;--bad:#ff8a80;--grid:rgba(233,237,241,.06);color-scheme:dark}
 *{box-sizing:border-box}[hidden]{display:none!important}
+/* Whatever is scrolled into view stays below the sticky top bar: its height and a little air.
+   What is in the bar itself is in view already, or focusing it would scroll the page */
+html{scroll-padding-top:65px}html:has(.bar :focus){scroll-padding-top:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Segoe UI Variable Text","Segoe UI",Roboto,system-ui,sans-serif}
 body.locked{overflow:hidden}
 h1,h2,h3{line-height:1.25;margin:0;text-wrap:balance}h1{font-size:1.55rem;font-weight:650;letter-spacing:-.01em;overflow-wrap:anywhere}h2{font-size:1.05rem}h3{font-size:.95rem;font-weight:600}
@@ -65,7 +68,7 @@ input[type=range],input[type=color]{padding:0;border:0;background:none;accent-co
 .table-wrap{overflow-x:auto;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius)}.list{width:100%;border-collapse:collapse}.list th{font-size:.85rem;font-weight:600;color:var(--soft);text-align:left}.list th,.list td{padding:4px 12px;border-bottom:1px solid var(--line)}.list th{padding-block:9px}.list tr:last-child td{border-bottom:0}.list tbody tr:hover{background:var(--stage)}
 .list .num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}.list .tools{text-align:right;white-space:nowrap;width:1%}.name{display:flex;gap:10px;align-items:center;text-decoration:none;overflow-wrap:anywhere;padding:4px 0}.name .icon{color:var(--soft)}.name small{display:block;color:var(--soft)}
 .pager{display:flex;justify-content:center;align-items:center;gap:14px;margin-top:26px}
-.folder{display:grid;gap:20px}.desc{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:14px 18px}
+.folder{display:grid;grid-template-columns:minmax(0,1fr);gap:20px}.desc{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:14px 18px}
 .desc header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px}.desc header h2{font-size:.9rem;color:var(--soft);font-weight:600}.desc-clip{display:flow-root}.desc-clip.cut{max-height:200px;overflow:clip;mask-image:linear-gradient(#000 55%,transparent)}.desc-more{margin-top:8px}.desc footer{display:flex;gap:10px;margin-top:12px}.edit-tools{display:flex;flex-wrap:wrap;gap:6px}.edit-tools select{max-width:190px;padding:3px 8px}
 .editor{display:grid;grid-template-columns:1fr 1fr;gap:16px}.editor textarea{min-height:360px;resize:vertical;font:14px/1.55 ui-monospace,Consolas,monospace;background:var(--bg)}.editor .md{max-height:560px;overflow:auto}
 .md{max-width:78ch;overflow-wrap:anywhere}.md>*{margin:0 0 .8em}.md>:last-child{margin:0}.md h1{font-size:1.35rem}.md h2{font-size:1.15rem;margin-top:1.2em}.md h3{margin-top:1em}.md img{max-width:100%;max-height:420px;border-radius:7px}.md a{color:inherit;text-decoration-color:var(--accent);text-underline-offset:3px}

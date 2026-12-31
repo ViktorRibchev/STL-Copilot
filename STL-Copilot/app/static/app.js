@@ -707,7 +707,11 @@ const FOLD_ABOVE_PX = 260;
 function foldLongText(text) {
   let open = false;
   const clip = h('div', { class: 'desc-clip' }, text);
-  const toggle = h('button', { type: 'button', class: 'btn ghost small desc-more', hidden: true, onclick: () => setOpen(!open) });
+  const toggle = h('button', { type: 'button', class: 'btn ghost small desc-more', hidden: true, onclick: () => {
+    setOpen(!open);
+    // The text above the button is gone, which may have left it behind; in view it moves nothing
+    if (!open) toggle.scrollIntoView({ block: 'nearest' });
+  } });
   const update = () => {
     const long = text.offsetHeight > FOLD_ABOVE_PX;
     toggle.hidden = !long;

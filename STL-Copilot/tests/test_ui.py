@@ -1742,6 +1742,11 @@ def top_of(locator):
     return locator.bounding_box()["y"]
 
 
+def right_of(locator):
+    box = locator.bounding_box()
+    return box["x"] + box["width"]
+
+
 def bottom_of(locator):
     box = locator.bounding_box()
     return box["y"] + box["height"]
@@ -1891,10 +1896,89 @@ def test_tab_into_a_hidden_link_opens_the_description(page, scrap_library):
     description(page).get_by_role("button", name="Edit").focus()
     page.keyboard.press("Tab")
 
+    expect(page.get_by_role("link", name="the source")).to_be_focused()
+    expect_open(page)
+
+
+SCREENS = [{"viewport": {"width": 1440, "height": 900}}, {"viewport": PHONE, "has_touch": True}]
+# Every position the window scrolls to
+RECORD_SCROLLS = "window.scrolls = []; addEventListener('scroll', () => window.scrolls.push(scrollY));"
+
+
+def expect_below_the_bar(page, locator):
+    bar = page.locator("header.bar")
+    assert bottom_of(bar) <= top_of(locator)
+    assert bottom_of(locator) <= page.viewport_size["height"]
+
+
+@pytest.mark.parametrize("key, start", [("Tab", "Edit"), ("Shift+Tab", "Show more")])
+@pytest.mark.parametrize("options", SCREENS)
+def test_a_link_reached_in_the_hidden_part_is_in_view(sized_page, scrap_library, options, key, start):
+    scrap_library("Scrap link", *(f"part{number}.stl" for number in range(12)))
+    page = sized_page(**options)
+    write_description(page, "Scrap link", LONG_TEXT + "\n\n[the source](https://example.com/)")
+    open_folder(page, "Scrap link")
+    expect_cut(page)
+    description(page).get_by_role("button", name=start).focus()
+    wait_two_frames(page)
+    page.evaluate(RECORD_SCROLLS)
+
+    page.keyboard.press(key)
+
     link = page.get_by_role("link", name="the source")
     expect(link).to_be_focused()
     expect_open(page)
-    expect(link).to_be_in_viewport()
+    wait_two_frames(page)
+    expect_below_the_bar(page, link)
+    assert len(set(page.evaluate("window.scrolls"))) <= 1
+
+
+@pytest.mark.parametrize("options", SCREENS)
+def test_show_less_brings_its_button_back_into_view(sized_page, scrap_library, options):
+    scrap_library("Scrap long", *(f"part{number}.stl" for number in range(12)))
+    page = sized_page(**options)
+    write_description(page, "Scrap long", LONG_TEXT)
+    open_folder(page, "Scrap long")
+    show_button(page).click()
+    expect_open(page)
+
+    show_button(page).click()
+
+    expect_cut(page)
+    wait_two_frames(page)
+    expect_below_the_bar(page, show_button(page))
+
+
+def test_show_less_moves_nothing_while_its_button_stays_in_view(sized_page, scrap_library):
+    scrap_library("Scrap long", *(f"part{number}.stl" for number in range(12)))
+    page = sized_page(viewport={"width": 1440, "height": 900})
+    write_description(page, "Scrap long", "\n".join(f"- line {number}" for number in range(18)))
+    open_folder(page, "Scrap long")
+    show_button(page).click()
+    expect_open(page)
+    page.evaluate("scrollTo(0, 40)")
+
+    show_button(page).click()
+
+    expect_cut(page)
+    wait_two_frames(page)
+    assert page.evaluate("scrollY") == 40
+
+
+def test_focus_in_the_top_bar_does_not_move_the_page(sized_page, scrap_library):
+    scrap_library("Scrap long", *(f"part{number}.stl" for number in range(12)))
+    page = sized_page(viewport={"width": 1280, "height": 500})
+    write_description(page, "Scrap long", LONG_TEXT)
+    open_folder(page, "Scrap long")
+    expect_cut(page)
+    page.evaluate("scrollTo(0, 400)")
+
+    search_box(page).focus()
+    page.keyboard.press("Tab")
+    page.keyboard.press("Shift+Tab")
+
+    wait_two_frames(page)
+    assert page.evaluate("scrollY") == 400
 
 
 def test_nothing_is_cut_while_the_description_is_edited(page, scrap_library):
@@ -1959,14 +2043,15 @@ def test_on_a_narrow_phone_the_add_buttons_share_a_row(sized_page, scrap_library
         page.request.patch("/api/v1/me/prefs", data={"lang": "auto"}, headers=API_HEADERS)
 
 
+@pytest.mark.parametrize("view", ["kacheln", "details", "liste"])
 @pytest.mark.parametrize("language", ["de", "en"])
-def test_a_folder_page_does_not_scroll_sideways_at_320(sized_page, scrap_library, language):
-    scrap_library("Scrap narrow", "part.stl")
+def test_a_folder_page_does_not_scroll_sideways_at_320(sized_page, scrap_library, language, view):
+    scrap_library("Scrap narrow", "cable_clip_6mm.stl")
     page = sized_page(viewport=NARROW_PHONE, has_touch=True)
-    page.request.patch("/api/v1/me/prefs", data={"lang": language}, headers=API_HEADERS)
+    page.request.patch("/api/v1/me/prefs", data={"lang": language, "view": view}, headers=API_HEADERS)
     try:
         page.goto(f"/#/o/{folder_id(page, 'Scrap narrow')}")
-        expect(entries(page).first).to_be_visible()
+        expect(page.get_by_role("main").get_by_text("cable_clip_6mm.stl")).to_be_visible()
         expect_no_sideways_scroll(page)
 
         write_description(page, "Scrap narrow", LONG_TEXT)
@@ -1975,6 +2060,21 @@ def test_a_folder_page_does_not_scroll_sideways_at_320(sized_page, scrap_library
         expect_no_sideways_scroll(page)
     finally:
         page.request.patch("/api/v1/me/prefs", data={"lang": "auto"}, headers=API_HEADERS)
+
+
+def test_the_list_view_scrolls_in_its_own_area_on_a_narrow_phone(sized_page, scrap_library):
+    scrap_library("Scrap narrow", "cable_clip_6mm.stl")
+    page = sized_page(viewport=NARROW_PHONE, has_touch=True)
+    page.request.patch("/api/v1/me/prefs", data={"view": "liste"}, headers=API_HEADERS)
+    page.goto(f"/#/o/{folder_id(page, 'Scrap narrow')}")
+    table = page.locator(".table-wrap")
+    last_button = more_button(page, "cable_clip_6mm.stl")
+    expect(last_button).to_be_visible()
+
+    table.evaluate("area => area.scrollLeft = area.scrollWidth")
+
+    assert right_of(last_button) <= right_of(table) <= NARROW_PHONE["width"]
+    expect_no_sideways_scroll(page)
 
 
 def test_an_empty_folder_still_says_so(page, scrap_library):
