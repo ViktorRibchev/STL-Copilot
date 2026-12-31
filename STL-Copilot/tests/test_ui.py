@@ -3011,3 +3011,214 @@ def test_signing_out_drops_a_waiting_word(visitor_of):
     visitor.clock.run_for(TYPING_PAUSE_MS)
 
     assert "liste" not in visitor.url
+
+
+RESULTS_REQUEST = re.compile(r"/api/v1/entries\?")
+
+
+def hold_results(page, act):
+    """Does what asks for new results and keeps every answer waiting, so that the old controls stay on the page."""
+    held = []
+    page.route(RESULTS_REQUEST, held.append)
+    act()
+    wait_for_requests(page, held, 1)
+    return held
+
+
+def release(page, held):
+    # The list grows while it is answered; unrouting afterwards lets through whatever still arrives
+    for request in held:
+        request.continue_()
+    page.unroute(RESULTS_REQUEST, held.append)
+
+
+def type_word(page, word):
+    return lambda: search_box(page).fill(word)
+
+
+def pager_link(page, direction):
+    link = page.locator(".pager a")
+    return link.first if direction == "previous" else link.last
+
+
+@pytest.fixture
+def two_per_page(page):
+    page.request.patch("/api/v1/me/prefs", data={"perPage": 2}, headers=API_HEADERS)
+    yield
+    page.request.patch("/api/v1/me/prefs", data={"perPage": 48}, headers=API_HEADERS)
+
+
+def test_the_folder_switch_keeps_a_word_whose_results_still_load(page, gadgets):
+    box = search_from_box(page)
+    expect_hits(page, WIDGET_HITS)
+    held = hold_results(page, type_word(page, "widget_a"))
+
+    folder_switch(page, "In “Widget box”").click()
+    release(page, held)
+
+    expect_hits(page, ["widget_a.stl"])
+    expect_search(page, q="widget_a", **{"from": box}, under=box)
+    expect(search_box(page)).to_have_value("widget_a")
+
+
+def test_reset_filters_keeps_a_word_whose_results_still_load(page, gadgets):
+    page.goto("/#/liste?q=widget&ext=.3mf")
+    expect(reset_button(page)).to_be_visible()
+    held = hold_results(page, type_word(page, "widget_a"))
+
+    reset_button(page).click()
+    release(page, held)
+
+    expect_hits(page, ["widget_a.stl"])
+    expect_search(page, q="widget_a")
+
+
+def test_the_folder_switch_keeps_a_filter_whose_results_still_load(page, gadgets):
+    box = search_from_box(page)
+    expect_hits(page, WIDGET_HITS)
+    held = hold_results(page, filter_link(page, "STL").click)
+
+    folder_switch(page, "In “Widget box”").click()
+    release(page, held)
+
+    expect_hits(page, ["widget_a.stl", "widget_deep.stl"])
+    expect_search(page, q="widget", **{"from": box}, under=box, ext=".stl")
+    page.go_back()
+    expect_search(page, q="widget", **{"from": box}, ext=".stl")
+
+
+def test_two_switches_in_a_row_both_apply_to_the_word_whose_results_still_load(page, gadgets):
+    box = search_from_box(page)
+    expect_hits(page, WIDGET_HITS)
+    held = hold_results(page, type_word(page, "widget_"))
+
+    filter_link(page, "STL").click()
+    folder_switch(page, "In “Widget box”").click()
+    release(page, held)
+
+    expect_hits(page, ["widget_a.stl", "widget_deep.stl"])
+    expect_search(page, q="widget_", **{"from": box}, under=box, ext=".stl")
+
+
+def test_a_filter_and_then_reset_keep_a_word_whose_results_still_load(page, gadgets):
+    page.goto("/#/liste?q=widget&ext=.3mf")
+    expect(reset_button(page)).to_be_visible()
+    held = hold_results(page, type_word(page, "widget_a"))
+
+    filter_link(page, "STL").click()
+    reset_button(page).click()
+    release(page, held)
+
+    expect_hits(page, ["widget_a.stl"])
+    expect_search(page, q="widget_a")
+
+
+@pytest.mark.parametrize("direction, start_page", [("next", 1), ("previous", 2)])
+def test_the_pager_does_not_bring_back_a_search_while_new_results_load(page, gadgets, two_per_page,
+                                                                       direction, start_page):
+    page.goto(f"/#/liste?q=widget&page={start_page}")
+    expect_hits(page, WIDGET_HITS[2 * start_page - 2:2 * start_page])
+    held = hold_results(page, type_word(page, "widget_d"))
+
+    pager_link(page, direction).click()
+    release(page, held)
+
+    expect_hits(page, ["widget_deep.stl"])
+    expect_search(page, q="widget_d")
+
+
+def test_the_pager_takes_a_waiting_word_along_to_its_first_page(page, gadgets, two_per_page):
+    open_with_stoppable_clock(page, "/#/liste?q=widget")
+    stop_the_clock(page)
+    search_box(page).fill("widget_d")
+
+    pager_link(page, "next").click()
+
+    expect_hits(page, ["widget_deep.stl"])
+    expect_search(page, q="widget_d")
+
+
+def test_the_links_of_a_search_follow_it_while_its_results_load(page, gadgets, two_per_page):
+    box = search_from_box(page)
+    expect_hits(page, WIDGET_HITS[:2])
+    hold_results(page, type_word(page, "widget_"))
+
+    current = f"#/liste?q=widget_&from={box}"
+    expect(folder_switch(page, "Everywhere")).to_have_attribute("href", current)
+    expect(folder_switch(page, "In “Widget box”")).to_have_attribute("href", f"{current}&under={box}")
+    expect(pager_link(page, "next")).to_have_attribute("href", current)
+
+
+def test_sorting_while_new_results_load_asks_for_the_current_search(page, gadgets):
+    page.goto("/#/liste?q=widget")
+    expect_hits(page, WIDGET_HITS)
+    hold_results(page, type_word(page, "widget_"))
+    asked = []
+    page.on("request", lambda request: RESULTS_REQUEST.search(request.url) and asked.append(request.url))
+    try:
+        page.get_by_role("combobox", name="Sort").select_option("neu")
+
+        wait_for_requests(page, asked, 1)
+        query = dict(parse_qsl(urlsplit(asked[0]).query))
+        assert (query["q"], query["sort"]) == ("widget_", "neu")
+    finally:
+        page.request.patch("/api/v1/me/prefs", data={"sort": "name"}, headers=API_HEADERS)
+
+
+def test_a_folder_switch_left_from_another_search_does_not_narrow_the_new_one(page, gadgets):
+    search_from_box(page)
+    expect_hits(page, WIDGET_HITS)
+    hold_results(page, side_link(page, "Favourites").click)
+
+    folder_switch(page, "In “Widget box”").click()
+
+    expect_search(page, favorites="1")
+
+
+@pytest.mark.parametrize("control", ["In “Widget box”", "Everywhere"])
+def test_a_folder_switch_left_on_a_page_that_is_no_list_stays_on_that_page(page, gadgets, control):
+    search_from_box(page)
+    expect_hits(page, WIDGET_HITS)
+    held = []
+    page.route(re.compile(r"/api/v1/folders$"), held.append)
+    side_link(page, "Overview").click()
+    wait_for_requests(page, held, 1)
+
+    folder_switch(page, control).click()
+    held[0].continue_()
+
+    expect(heading(page, "Libraries")).to_be_visible()
+    expect(search_box(page)).to_have_value("")
+    assert urlsplit(page.url).fragment == "/"
+
+
+def with_makerworld(route):
+    response = route.fetch()
+    route.fulfill(response=response, json={**response.json(), "makerworld": True})
+
+
+def test_a_published_choice_left_from_the_projects_does_not_join_another_list(page, gadgets):
+    page.route(RESULTS_REQUEST, with_makerworld)
+    page.goto("/#/liste?projects=1")
+    published = page.get_by_role("link", name="Published", exact=True)
+    expect(published).to_be_visible()
+    hold_results(page, side_link(page, "Favourites").click)
+
+    published.click()
+
+    expect_search(page, favorites="1")
+
+
+def test_a_filter_keeps_a_field_emptied_while_the_way_back_still_loads(page, gadgets):
+    box = search_from_box(page)
+    expect_hits(page, WIDGET_HITS)
+    held = []
+    page.route(FOLDER_NAME_REQUEST, held.append)
+    search_box(page).fill("")
+    wait_for_requests(page, held, 1)
+
+    filter_link(page, "STL").click()
+    held[0].continue_()
+
+    expect_search(page, ext=".stl", **{"from": box})
+    expect(search_box(page)).to_have_value("")
