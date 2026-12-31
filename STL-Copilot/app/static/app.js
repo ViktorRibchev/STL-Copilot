@@ -407,7 +407,7 @@ function confirmDialog({ title, text, action, mustType }) {
     document.body.append(dlg); dlg.showModal(); openedAt = performance.now(); (typed || cancel).focus();
   });
 }
-const downloadLink = (e, small) => h('a', { class: small ? 'icon-btn' : 'btn', href: downloadUrl(e), download: '', title: e.is_dir ? t('download_zip') : t('download'), 'aria-label': e.is_dir ? t('download_zip') : t('download'), onclick: ev => ev.stopPropagation() }, icon('download'), !small && (e.is_dir ? t('download_zip') : t('download')));
+const downloadLink = (e, small) => h('a', { class: small ? 'icon-btn' : 'btn', href: downloadUrl(e), download: '', title: e.is_dir ? t('download_zip') : t('download'), 'aria-label': e.is_dir ? t('download_zip') : t('download'), onclick: ev => ev.stopPropagation() }, icon('download'), !small && h('span', { class: 'label' }, e.is_dir ? t('download_zip') : t('download')));
 const quickSlice = e => { const [s] = slicersFor(e); return s && iconBtn('print', t('open_in', SLICERS[s]), ev => { ev.preventDefault(); ev.stopPropagation(); openSlicer(e, s); }); };
 
 // ------------------------------------------------------------ Menu of an entry
@@ -546,12 +546,18 @@ async function makerworldTab() {
   draw(d); return box;
 }
 const originBtn = (e, o, done) => o.can_edit && h('button', { type: 'button', class: 'btn small', onclick: () => editOrigin(e, o, done) }, icon('edit'), t(o.own ? 'edit' : 'or_add'));
-function originLine(e, origin) {
+// A quiet button for details that are still missing; a phone has room for the short label only
+function addButton(label, shortLabel, onclick) {
+  return h('button', { type: 'button', class: 'btn ghost small', 'aria-label': label, onclick }, icon('edit'), h('span', { class: 'long-label' }, label), h('span', { class: 'short-label' }, shortLabel));
+}
+// The author line; while nothing is known about the author it is only the row of buttons for what is missing
+function originLine(e, origin, addDescription) {
   const box = h('div', { class: 'origin-line' });
   const draw = o => {
     const l = o.license, facts = [[t('or_author'), o.author], [t('license'), l && outLink(l.code || l.text, l.url)], [t('source'), o.source && outLink(o.source, o.source_url)]].filter(x => x[1]);
+    const changeOrigin = facts.length ? originBtn(e, o, draw) : o.can_edit && addButton(t('or_add'), t('origin'), () => editOrigin(e, o, draw));
     box.replaceChildren(...facts.map(([k, v]) => h('span', null, h('small', null, k), ' ', v)), ...[o.folder_id && o.folder_id !== e.id && h('small', null, t('or_folder'), ' ', h('a', { href: '#/o/' + o.folder_id }, o.folder)),
-      originBtn(e, o, draw)].filter(Boolean));
+      addDescription, changeOrigin].filter(Boolean));
   };
   draw(origin); return box;
 }
@@ -682,10 +688,11 @@ async function folderPage(id) {
   };
   draw();
   const f = data.folder, trail = data.crumbs.slice(0, -1);
+  const description = descriptionBox(f, data.description, data.entries);
   return h('div', null,
     h('nav', { class: 'crumbs', 'aria-label': t('path') }, h('a', { href: '#/' }, t('overview')), trail.map(c => [h('span', null, '/'), h('a', { href: '#/o/' + c.id }, c.name)])),
     h('div', { class: 'head' }, h('div', { class: 'title' }, h('h1', null, f.name), starBtn(f), actionMenu(t('more_actions', f.name), folderActions(f))), h('div', { class: 'head-tools' }, f.files ? downloadLink(f) : '', viewBar(draw, guard(async () => { data = await api(`/folders/${id}?sort=${prefs.sort}`); draw(); })))),
-    h('div', { class: 'folder' }, descriptionBox(f, data.description, data.entries), modelLine(f, data), originLine(f, data.origin), box));
+    h('div', { class: 'folder' }, description.box, modelLine(f, data), originLine(f, data.origin, description.addDescription), box));
 }
 // The top folder of a library is the library itself, which can be deleted with its files
 function folderActions(folder) {
@@ -693,16 +700,44 @@ function folderActions(folder) {
   const leave = () => { if (/^#?\/?$/.test(location.hash)) route(); else go('#/'); };
   return [moveAction(folder), !folder.rel && { icon: 'trash', label: t('del_lib'), danger: true, run: () => deleteLibrary(folder.lib, folder.name, folder.files, leave) }];
 }
+const FOLD_ABOVE_PX = 260;
+// A long text is cut and gets a button that shows all of it; how much stays visible is set in style.css
+function foldLongText(text) {
+  let open = false;
+  const clip = h('div', { class: 'desc-clip' }, text);
+  const toggle = h('button', { type: 'button', class: 'btn ghost small desc-more', hidden: true, onclick: () => setOpen(!open) });
+  const update = () => {
+    const long = text.offsetHeight > FOLD_ABOVE_PX;
+    toggle.hidden = !long;
+    toggle.textContent = t(open ? 'show_less' : 'show_more');
+    toggle.setAttribute('aria-expanded', String(open));
+    clip.classList.toggle('cut', long && !open);
+  };
+  const setOpen = value => { open = value; update(); };
+  // Nothing may take the focus unseen
+  clip.addEventListener('focusin', focus => {
+    if (!clip.classList.contains('cut')) return;
+    setOpen(true); focus.target.scrollIntoView({ block: 'nearest' });
+  });
+  // Fires when the text gets onto the page, when one of its images arrives and when the width changes
+  new ResizeObserver(update).observe(text);
+  return [clip, toggle];
+}
+// The box of the description and, while there is none, the button that starts one
 function descriptionBox(folder, d, entries) {
   const box = h('section', { class: 'desc' });
+  const addDescription = !d.file && d.can_edit && addButton(t('add_desc'), t('description'), () => edit());
   const show = () => {
     dirtyEditor = false;
-    if (!d.file && !d.can_edit) { box.hidden = true; return; }
+    box.hidden = !d.file;
+    if (addDescription) addDescription.hidden = !!d.file;
+    if (!d.file) return box.replaceChildren();
     const body = h('div', { class: 'md' }); body.innerHTML = d.html; // vom Server erzeugt, ohne fremdes HTML
-    box.classList.toggle('none', !d.file);
-    box.replaceChildren(h('header', null, h('h2', null, d.file || t('description')), d.can_edit && h('button', { type: 'button', class: 'btn small', onclick: edit }, icon('edit'), d.file ? t('edit') : t('add_desc'))), d.file ? body : h('p', { class: 'muted' }, t('no_desc')), d.file && d.read_only && me.can_write ? h('p', { class: 'muted small' }, t('desc_ro')) : '');
+    box.replaceChildren(h('header', null, h('h2', null, d.file), d.can_edit && h('button', { type: 'button', class: 'btn small', onclick: edit }, icon('edit'), t('edit'))), ...foldLongText(body), d.read_only && me.can_write ? h('p', { class: 'muted small' }, t('desc_ro')) : '');
   };
   const edit = () => {
+    box.hidden = false;
+    if (addDescription) addDescription.hidden = true;
     const ta = h('textarea', { spellcheck: true, 'aria-label': t('description') }); ta.value = d.text || `# ${folder.name}\n\n`;
     const out = h('div', { class: 'md' }); out.innerHTML = d.html;
     let timer; const render = guard(async () => { out.innerHTML = (await api(`/folders/${folder.id}/render`, { method: 'POST', body: { text: ta.value } })).html; });
@@ -712,14 +747,13 @@ function descriptionBox(folder, d, entries) {
     const pics = entries.filter(e => e.kind === 'image');
     const save = guard(async () => { d = await api(`/folders/${folder.id}/description`, { method: 'PUT', body: { text: ta.value, version: d.version } }); toast(t('saved')); show(); });
     ta.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key === 's') { e.preventDefault(); save(); } });
-    box.classList.remove('none');
     box.replaceChildren(h('header', null, h('h2', null, d.file || t('description')), h('div', { class: 'edit-tools' },
       h('button', { type: 'button', class: 'btn small', onclick: () => wrap('## ') }, t('heading')), h('button', { type: 'button', class: 'btn small', onclick: () => wrap('**', '**', t('bold')) }, t('bold')), h('button', { type: 'button', class: 'btn small', onclick: () => wrap('- ') }, t('list')), h('button', { type: 'button', class: 'btn small', onclick: () => wrap('[', '](https://)', 'Text') }, t('link')),
       pics.length ? select([['', t('picture')], ...pics.map(p => [p.name, p.name])], '', v => v && wrap(`![${v}](<${v}>)\n`), t('picture')) : '')),
     h('div', { class: 'editor' }, ta, out), h('footer', null, h('button', { type: 'button', class: 'btn primary', onclick: save }, t('save')), h('button', { type: 'button', class: 'btn', onclick: () => { if (!dirtyEditor || confirm(t('unsaved'))) show(); } }, t('cancel'))));
     ta.focus(); if (!d.file) render();
   };
-  show(); return box;
+  show(); return { box, addDescription };
 }
 async function listPage(params) {
   const page = +params.get('page') || 1;

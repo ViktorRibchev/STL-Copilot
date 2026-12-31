@@ -2,10 +2,12 @@
 import os
 import re
 import socket
+import struct
 import subprocess
 import sys
 import time
 import urllib.request
+import zlib
 from pathlib import Path
 
 import pytest
@@ -1689,3 +1691,270 @@ def test_with_a_mouse_the_sizes_stay(page):
     assert size_of(side_link(page, "Overview"))[1] < TOUCH_TARGET_PX
     assert size_of(page.locator(".twist").first) == (24, 28)
     assert size_of(page.locator("header.bar"))[1] == pytest.approx(57, abs=1)
+
+
+# ------------------------------------------------------------ Files first on the folder page
+DESCRIPTION_CUT_PX = 200  # from the requirement, so deliberately not read from the app
+GRID_GAP_PX = 20
+HEAD_GAP_PX = 18
+LONG_TEXT = "\n".join(f"- line {number}" for number in range(1, 61))
+ADD_BUTTONS = re.compile("Add a description|Add author and license")
+
+
+def folder_id(page, name):
+    return next(row["id"] for row in page.request.get("/api/v1/folders").json() if row["name"] == name)
+
+
+def write_description(page, name, text):
+    response = page.request.put(f"/api/v1/folders/{folder_id(page, name)}/description",
+                                data={"text": text, "version": ""}, headers=API_HEADERS)
+    assert response.ok, response.text()
+
+
+def open_described_folder(page, scrap_library, name, text):
+    scrap_library(name, "part.stl")
+    write_description(page, name, text)
+    open_folder(page, name)
+
+
+def description(page):
+    return page.locator(".desc")
+
+
+def clip(page):
+    return page.locator(".desc-clip")
+
+
+def show_button(page):
+    return page.get_by_role("button", name=re.compile("^Show (more|less)$"))
+
+
+def add_description_button(page):
+    return page.get_by_role("button", name="Add a description", exact=True)
+
+
+def add_author_button(page):
+    return page.get_by_role("button", name="Add author and license", exact=True)
+
+
+def top_of(locator):
+    return locator.bounding_box()["y"]
+
+
+def bottom_of(locator):
+    box = locator.bounding_box()
+    return box["y"] + box["height"]
+
+
+def expect_cut(page):
+    expect(show_button(page)).to_have_text("Show more")
+    expect(show_button(page)).to_have_attribute("aria-expanded", "false")
+    assert clip(page).bounding_box()["height"] == DESCRIPTION_CUT_PX
+
+
+def expect_open(page):
+    expect(show_button(page)).to_have_text("Show less")
+    expect(show_button(page)).to_have_attribute("aria-expanded", "true")
+    assert clip(page).bounding_box()["height"] > DESCRIPTION_CUT_PX
+
+
+# From the requirement; on the phone the buttons are 44 px high
+@pytest.mark.parametrize("options, lowest_top", [
+    ({"viewport": {"width": 1440, "height": 900}}, 280),
+    ({"viewport": PHONE, "has_touch": True}, 340),
+])
+def test_the_first_tile_of_a_bare_folder_is_near_the_top(sized_page, scrap_library, options, lowest_top):
+    scrap_library("Scrap bare", "part.stl")
+    page = sized_page(**options)
+    open_folder(page, "Scrap bare")
+
+    expect(add_author_button(page)).to_be_visible()
+    assert top_of(entries(page).first) <= lowest_top
+    assert top_of(entries(page).first) - bottom_of(page.locator(".origin-line")) == GRID_GAP_PX
+
+
+def test_a_saved_description_leaves_only_the_author_button(page, scrap_library):
+    scrap_library("Scrap bare", "part.stl")
+    open_folder(page, "Scrap bare")
+    expect(description(page)).to_be_hidden()
+
+    add_description_button(page).click()
+    expect(add_description_button(page)).to_be_hidden()
+    page.get_by_role("textbox", name="Description").fill("A small part.")
+    page.get_by_role("button", name="Save").click()
+
+    expect(description(page)).to_contain_text("A small part.")
+    expect(add_description_button(page)).to_be_hidden()
+    expect(add_author_button(page)).to_be_visible()
+
+
+def test_cancelling_the_new_description_brings_the_button_back(page, scrap_library):
+    scrap_library("Scrap bare", "part.stl")
+    open_folder(page, "Scrap bare")
+
+    add_description_button(page).click()
+    page.get_by_role("button", name="Cancel").click()
+
+    expect(add_description_button(page)).to_be_visible()
+    expect(description(page)).to_be_hidden()
+
+
+def test_an_entered_author_keeps_its_edit_button_in_the_author_line(page, scrap_library):
+    scrap_library("Scrap bare", "part.stl")
+    open_folder(page, "Scrap bare")
+
+    add_author_button(page).click()
+    page.get_by_role("dialog").get_by_label("Designed by").fill("Ada")
+    page.get_by_role("dialog").get_by_role("button", name="Save").click()
+
+    line = page.locator(".origin-line")
+    expect(line).to_contain_text("Ada")
+    expect(line.get_by_role("button", name="Edit", exact=True)).to_be_visible()
+    expect(add_author_button(page)).to_have_count(0)
+    expect(add_description_button(page)).to_be_visible()
+
+
+def test_a_reader_sees_neither_buttons_nor_a_gap(visitor_of):
+    visitor = visitor_of("leser")
+    open_folder(visitor, "Workshop", "Bracket project")
+
+    expect(entries(visitor).first).to_be_visible()
+    expect(visitor.get_by_role("button", name=ADD_BUTTONS)).to_have_count(0)
+    assert top_of(entries(visitor).first) - bottom_of(visitor.locator("main .head")) == HEAD_GAP_PX
+
+
+def test_a_long_description_is_cut_and_can_be_shown(page, scrap_library):
+    open_described_folder(page, scrap_library, "Scrap long", LONG_TEXT)
+    expect_cut(page)
+
+    show_button(page).click()
+    expect_open(page)
+    assert clip(page).bounding_box()["height"] == description(page).locator(".md").bounding_box()["height"]
+
+    show_button(page).click()
+    expect_cut(page)
+
+
+@pytest.mark.parametrize("lines", [3, 9])
+def test_a_description_up_to_the_limit_has_no_button(page, scrap_library, lines):
+    open_described_folder(page, scrap_library, "Scrap short", "\n".join(f"- line {n}" for n in range(lines)))
+    expect(description(page)).to_contain_text("line 2")
+    wait_two_frames(page)
+
+    expect(show_button(page)).to_have_count(0)
+
+
+def test_a_description_is_measured_again_when_the_width_changes(page, scrap_library):
+    open_described_folder(page, scrap_library, "Scrap wide", "word " * 180)
+    wait_two_frames(page)
+    expect(show_button(page)).to_have_count(0)
+
+    resize_window(page, PHONE["width"], PHONE["height"])
+    expect_cut(page)
+
+    resize_window(page, DESKTOP["width"], DESKTOP["height"])
+    expect(show_button(page)).to_have_count(0)
+
+
+def png(width, height):
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    pixels = zlib.compress((b"\x00" + b"\x80" * width) * height)
+    header = struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", pixels) + chunk(b"IEND", b"")
+
+
+def test_a_description_is_cut_once_its_image_has_loaded(page, scrap_library):
+    scrap_library("Scrap picture", "part.stl")
+    upload = page.request.put(f"/api/v1/folders/{folder_id(page, 'Scrap picture')}/files/tall.png", data=png(100, 400),
+                              headers={**API_HEADERS, "content-type": "application/octet-stream"})
+    assert upload.ok, upload.text()
+    write_description(page, "Scrap picture", "Look:\n\n![tall](tall.png)")
+    held = []
+    page.route(re.compile(r"/api/v1/files/\d+/raw"), held.append)
+    open_folder(page, "Scrap picture")
+    wait_for_requests(page, held, 1)
+    wait_two_frames(page)
+    expect(show_button(page)).to_have_count(0)
+
+    held[0].continue_()
+
+    expect_cut(page)
+
+
+def test_tab_into_a_hidden_link_opens_the_description(page, scrap_library):
+    open_described_folder(page, scrap_library, "Scrap link", LONG_TEXT + "\n\n[the source](https://example.com/)")
+    expect_cut(page)
+
+    description(page).get_by_role("button", name="Edit").focus()
+    page.keyboard.press("Tab")
+
+    link = page.get_by_role("link", name="the source")
+    expect(link).to_be_focused()
+    expect_open(page)
+    expect(link).to_be_in_viewport()
+
+
+def test_nothing_is_cut_while_the_description_is_edited(page, scrap_library):
+    open_described_folder(page, scrap_library, "Scrap long", LONG_TEXT)
+    expect_cut(page)
+
+    description(page).get_by_role("button", name="Edit").click()
+    expect(clip(page)).to_have_count(0)
+    expect(show_button(page)).to_have_count(0)
+
+    page.get_by_role("button", name="Cancel").click()
+    expect_cut(page)
+
+
+def middle_of(locator):
+    box = locator.bounding_box()
+    return box["y"] + box["height"] / 2
+
+
+def test_on_a_phone_zip_sorting_and_views_share_a_row(sized_page):
+    page = sized_page(viewport=PHONE, has_touch=True)
+    open_folder(page, "Workshop", "Bracket project")
+
+    download = page.get_by_role("link", name="Folder as ZIP", exact=True)
+    expect(download).to_have_text("", use_inner_text=True)
+    sorting = page.get_by_role("combobox", name="Sort")
+    views = page.get_by_role("group", name="View")
+    assert middle_of(download) == pytest.approx(middle_of(sorting), abs=1)
+    assert middle_of(views) == pytest.approx(middle_of(sorting), abs=1)
+
+
+def test_on_a_phone_the_add_buttons_are_short_and_share_a_row(sized_page, scrap_library):
+    scrap_library("Scrap bare", "part.stl")
+    page = sized_page(viewport=PHONE, has_touch=True)
+    open_folder(page, "Scrap bare")
+
+    expect(add_description_button(page)).to_have_text("Description", use_inner_text=True)
+    expect(add_author_button(page)).to_have_text("Author and license", use_inner_text=True)
+    assert top_of(add_description_button(page)) == top_of(add_author_button(page))
+
+
+@pytest.mark.parametrize("language", ["de", "en"])
+def test_a_folder_page_does_not_scroll_sideways_at_320(sized_page, scrap_library, language):
+    scrap_library("Scrap narrow", "part.stl")
+    page = sized_page(viewport=NARROW_PHONE, has_touch=True)
+    page.request.patch("/api/v1/me/prefs", data={"lang": language}, headers=API_HEADERS)
+    try:
+        page.goto(f"/#/o/{folder_id(page, 'Scrap narrow')}")
+        expect(entries(page).first).to_be_visible()
+        expect_no_sideways_scroll(page)
+
+        write_description(page, "Scrap narrow", LONG_TEXT)
+        page.reload()
+        expect(clip(page)).to_be_visible()
+        expect_no_sideways_scroll(page)
+    finally:
+        page.request.patch("/api/v1/me/prefs", data={"lang": "auto"}, headers=API_HEADERS)
+
+
+def test_an_empty_folder_still_says_so(page, scrap_library):
+    scrap_library("Scrap empty")
+    open_folder(page, "Scrap empty")
+
+    expect(page.get_by_text("This folder is empty.")).to_be_visible()

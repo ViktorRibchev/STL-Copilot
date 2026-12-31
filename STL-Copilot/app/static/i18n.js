@@ -29,7 +29,7 @@ const T = {
   phone_hint: ['Bambu Studio und OrcaSlicer gibt es nur für den PC. Merke dir die Datei hier mit dem Stern, dann findest du sie am PC unter Favoriten.', 'Bambu Studio and OrcaSlicer only run on a computer. Star the file here to find it under Favourites on your computer.'],
   slicer_help: ['Es passiert nichts?', 'Nothing happens?'],
   description: ['Beschreibung', 'Description'], edit: ['Bearbeiten', 'Edit'], add_desc: ['Beschreibung anlegen', 'Add a description'],
-  no_desc: ['Zu diesem Ordner gibt es noch keine Beschreibung.', 'This folder has no description yet.'],
+  show_more: ['Mehr anzeigen', 'Show more'], show_less: ['Weniger anzeigen', 'Show less'],
   desc_ro: ['Der Ordner ist schreibgeschützt eingebunden, deshalb lässt sich hier nichts bearbeiten.', 'This folder is mounted read-only, so it cannot be edited here.'],
   save: ['Speichern', 'Save'], cancel: ['Abbrechen', 'Cancel'], saved: ['Gespeichert', 'Saved'], preview: ['Vorschau', 'Preview'],
   unsaved: ['Die Beschreibung ist noch nicht gespeichert. Änderungen verwerfen?', 'The description has not been saved. Discard your changes?'],
