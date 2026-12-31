@@ -1287,6 +1287,7 @@ def sized_page(new_page, signed_in_state):
 DESKTOP = {"width": 1280, "height": 720}
 # A finger needs this much, from the requirement
 TOUCH_TARGET_PX = 44
+NARROW_TILE_TARGET_PX = 30
 
 
 def show_view(page, view):
@@ -1365,10 +1366,21 @@ def expect_inside_window(page, box):
     assert box["x"] + box["width"] <= window["width"] and box["y"] + box["height"] <= window["height"]
 
 
+def wait_two_frames(page):
+    page.evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+
+
 def resize_window(page, width, height):
     """Waits until the page has had its resize event, which comes a frame later."""
     page.set_viewport_size({"width": width, "height": height})
-    page.evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+    wait_two_frames(page)
+
+
+def placed_menu_box(page):
+    """The menu is visible a moment before it is moved to its button."""
+    expect(open_menu(page)).to_be_visible()
+    wait_two_frames(page)
+    return open_menu(page).bounding_box()
 
 
 @pytest.mark.parametrize("width", [900, 390])
@@ -1381,10 +1393,25 @@ def test_the_menu_of_the_last_tile_opens_above_at_the_bottom_of_the_window(sized
 
     button.click()
 
-    expect(open_menu(page)).to_be_visible()
-    menu = open_menu(page).bounding_box()
+    menu = placed_menu_box(page)
     expect_inside_window(page, menu)
     assert menu["y"] + menu["height"] <= button.bounding_box()["y"]
+
+
+def test_the_menu_of_the_bottom_right_tile_is_completely_visible(sized_page):
+    width_of_three_tiles_in_a_row = 1100
+    page = sized_page(viewport={"width": width_of_three_tiles_in_a_row, "height": 900})
+    open_folder(page, "Workshop", "Bracket project")
+    button = more_button(page, "charlie.stl")
+    box = button.bounding_box()
+    for name in ["alpha.stl", "bravo.stl"]:
+        other = more_button(page, name).bounding_box()
+        assert other["x"] < box["x"] and other["y"] == box["y"], "charlie.stl has to be the rightmost tile"
+    resize_window(page, width_of_three_tiles_in_a_row, int(box["y"] + box["height"]) + 2)
+
+    button.click()
+
+    expect_inside_window(page, placed_menu_box(page))
 
 
 def test_the_menu_opens_below_its_button_when_there_is_room(page):
@@ -1394,8 +1421,7 @@ def test_the_menu_opens_below_its_button_when_there_is_room(page):
 
     button.click()
 
-    expect(open_menu(page)).to_be_visible()
-    assert open_menu(page).bounding_box()["y"] >= button.bounding_box()["y"] + button.bounding_box()["height"]
+    assert placed_menu_box(page)["y"] >= button.bounding_box()["y"] + button.bounding_box()["height"]
 
 
 def test_opening_the_menu_focuses_its_first_entry_and_escape_returns(page):
@@ -1601,7 +1627,31 @@ def test_no_tile_overflows_on_a_touch_screen(sized_page, width):
             box = button.bounding_box()
             assert box["x"] >= frame["x"] and box["x"] + box["width"] <= frame["x"] + frame["width"], box
             assert box["height"] >= TOUCH_TARGET_PX
+            assert box["width"] >= NARROW_TILE_TARGET_PX, box
     expect_no_sideways_scroll(page)
+
+
+def widths_below_a_finger(locator):
+    return locator.evaluate_all("""(elements, least) => elements.filter(e => e.checkVisibility({ visibilityProperty: true }))
+        .map(e => [e.getAttribute('aria-label') || e.textContent, e.getBoundingClientRect().width])
+        .filter(([, width]) => width < least)""", TOUCH_TARGET_PX)
+
+
+@pytest.mark.parametrize("view", VIEWS)
+def test_on_a_touch_screen_icon_buttons_outside_tiles_are_wide_enough(sized_page, view):
+    page = touch_page(sized_page, PHONE["width"])
+    show_view(page, view)
+    expect(more_button(page, "alpha.stl")).to_be_visible()
+
+    assert widths_below_a_finger(page.locator(".icon-btn:not(.card-tools *)")) == []
+
+
+def test_on_a_touch_screen_a_tile_with_room_has_wide_buttons(sized_page):
+    page = touch_page(sized_page, 900)
+    buttons = tools_of(page, "alpha.stl").locator(".icon-btn")
+    expect(buttons).to_have_count(4)
+
+    assert widths_below_a_finger(buttons) == []
 
 
 def test_the_loading_bar_of_a_touch_screen_is_below_the_top_bar(sized_page):
