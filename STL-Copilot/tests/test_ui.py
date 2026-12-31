@@ -1697,6 +1697,7 @@ def test_with_a_mouse_the_sizes_stay(page):
 DESCRIPTION_CUT_PX = 200  # from the requirement, so deliberately not read from the app
 GRID_GAP_PX = 20
 HEAD_GAP_PX = 18
+HIGHEST_FIRST_TILE_ON_PHONE_PX = 340  # from the requirement
 LONG_TEXT = "\n".join(f"- line {number}" for number in range(1, 61))
 ADD_BUTTONS = re.compile("Add a description|Add author and license")
 
@@ -1761,7 +1762,7 @@ def expect_open(page):
 # From the requirement; on the phone the buttons are 44 px high
 @pytest.mark.parametrize("options, lowest_top", [
     ({"viewport": {"width": 1440, "height": 900}}, 280),
-    ({"viewport": PHONE, "has_touch": True}, 340),
+    ({"viewport": PHONE, "has_touch": True}, HIGHEST_FIRST_TILE_ON_PHONE_PX),
 ])
 def test_the_first_tile_of_a_bare_folder_is_near_the_top(sized_page, scrap_library, options, lowest_top):
     scrap_library("Scrap bare", "part.stl")
@@ -1925,14 +1926,37 @@ def test_on_a_phone_zip_sorting_and_views_share_a_row(sized_page):
     assert middle_of(views) == pytest.approx(middle_of(sorting), abs=1)
 
 
-def test_on_a_phone_the_add_buttons_are_short_and_share_a_row(sized_page, scrap_library):
+def test_on_a_phone_the_add_buttons_have_short_labels(sized_page, scrap_library):
     scrap_library("Scrap bare", "part.stl")
     page = sized_page(viewport=PHONE, has_touch=True)
     open_folder(page, "Scrap bare")
 
     expect(add_description_button(page)).to_have_text("Description", use_inner_text=True)
     expect(add_author_button(page)).to_have_text("Author and license", use_inner_text=True)
-    assert top_of(add_description_button(page)) == top_of(add_author_button(page))
+
+
+ADD_BUTTON_NAMES = {"de": ("Beschreibung anlegen", "Urheber und Lizenz eintragen"),
+                    "en": ("Add a description", "Add author and license")}
+
+
+@pytest.mark.parametrize("language", ["de", "en"])
+@pytest.mark.parametrize("width", [PHONE["width"], 375, 360, NARROW_PHONE["width"]])
+def test_on_a_narrow_phone_the_add_buttons_share_a_row(sized_page, scrap_library, width, language):
+    scrap_library("Scrap bare", "part.stl")
+    page = sized_page(viewport={"width": width, "height": PHONE["height"]}, has_touch=True)
+    page.request.patch("/api/v1/me/prefs", data={"lang": language}, headers=API_HEADERS)
+    try:
+        page.goto(f"/#/o/{folder_id(page, 'Scrap bare')}")
+        first, second = [page.get_by_role("button", name=name, exact=True).bounding_box()
+                         for name in ADD_BUTTON_NAMES[language]]
+
+        assert first["y"] == second["y"]
+        assert min(first["height"], second["height"]) >= TOUCH_TARGET_PX
+        assert second["x"] + second["width"] <= width
+        assert top_of(entries(page).first) <= HIGHEST_FIRST_TILE_ON_PHONE_PX
+        expect_no_sideways_scroll(page)
+    finally:
+        page.request.patch("/api/v1/me/prefs", data={"lang": "auto"}, headers=API_HEADERS)
 
 
 @pytest.mark.parametrize("language", ["de", "en"])
