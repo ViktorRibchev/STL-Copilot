@@ -2610,3 +2610,18 @@ def test_update_is_in_the_menu_only_while_the_server_checks(page, check):
             page.keyboard.press("Escape")
     finally:
         page.request.patch("/api/v1/me/prefs", data={"lang": "auto"}, headers=API_HEADERS)
+
+
+def test_escape_closes_the_open_tree_and_leaves_the_search_alone(sized_page, gadgets):
+    page = sized_page(viewport=PHONE)
+    page.goto("/#/liste?q=widget")
+    expect_hits(page, WIDGET_HITS)
+    tree_button(page).click()
+    page.keyboard.press("/")
+    expect(search_box(page)).to_be_focused()
+
+    page.keyboard.press("Escape")
+
+    expect(tree_button(page)).to_have_attribute("aria-expanded", "false")
+    page.wait_for_timeout(TYPING_PAUSE_MS)
+    expect_search(page, q="widget")

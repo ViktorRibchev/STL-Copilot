@@ -208,13 +208,13 @@ function focusSearchOnSlash(e) {
   if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || !shell.q?.isConnected || viewer || isTypingTarget(e.target) || isDialogOpen()) return;
   e.preventDefault(); shell.q.focus();
 }
-// preventDefault keeps the browser from emptying the search field on its own, which would search again
 function closeOnEscape(e) {
   if (e.key !== 'Escape' || !menu?.isConnected || isDialogOpen()) return;
   const actions = openActionMenu();
   if (actions) { e.preventDefault(); actions.hidePopover(); actionMenuButton(actions).focus(); }
-  else if (!menu.hidden) { e.preventDefault(); setMenuOpen(false); menuButton.focus(); }
-  else if (document.body.classList.contains('side-open')) { e.preventDefault(); setTreeOpen(false); treeButton.focus(); }
+  else if (!menu.hidden) { setMenuOpen(false); menuButton.focus(); }
+  else if (document.body.classList.contains('side-open')) { setTreeOpen(false); treeButton.focus(); }
+  // preventDefault keeps the browser from emptying the field on its own, which would search again
   else if (e.target === shell.q) { e.preventDefault(); leaveSearchField(); }
 }
 document.addEventListener('click', () => { if (menu) setMenuOpen(false); });
