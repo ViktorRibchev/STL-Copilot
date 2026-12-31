@@ -4355,3 +4355,80 @@ def test_a_small_image_keeps_its_size_in_the_middle_of_the_pane(sized_page, fold
     assert (image["width"], image["height"]) == (120, 80)
     assert image["x"] + image["width"] / 2 == pytest.approx(pane["x"] + pane["width"] / 2, abs=1)
     assert image["y"] + image["height"] / 2 == pytest.approx(pane["y"] + pane["height"] / 2, abs=1)
+
+
+# 0.15 mm a layer: the heights have none, one or two decimals, and the last one is not the longest
+MANY_LAYERS = 1234
+LAYERED_GCODE = "\n".join(line for layer in range(1, MANY_LAYERS + 1) for line in (
+    ";LAYER_CHANGE", f";Z:{layer * 0.15:.2f}", f"G1 Z{layer * 0.15:.2f}", "G1 X0 Y0 E1", "G1 X40 Y0 E2",
+    "G1 X40 Y30 E3", "G1 X0 Y30 E4", "G1 X0 Y0 E5"))
+# The narrowest one that QA saw the layer text jump from above the slider to beside it
+SMALL_LANDSCAPE = {"width": 568, "height": 320}
+LAYER_VIEWPORTS = [SMALL_LANDSCAPE, *SHORT_LANDSCAPES, PHONE, DESKTOP_WIDE]
+
+
+def open_layered_file(gl_page, folder_of, language="en", **options):
+    folder_of("Scrap layered", {"tall.gcode": LAYERED_GCODE})
+    page = gl_page(**options)
+    page.request.patch("/api/v1/me/prefs", data={"lang": language}, headers=API_HEADERS)
+    view = open_large_view(page, "Scrap layered", "tall.gcode")
+    slider = view.locator(".layers input")
+    expect(slider).to_have_value(str(MANY_LAYERS - 1))
+    return page, view.locator(".layers output"), slider
+
+
+@pytest.mark.parametrize("language", ["de", "en"])
+@pytest.mark.parametrize("viewport", LAYER_VIEWPORTS, ids=["568", "844", "640", "390", "1440"])
+def test_the_layer_slider_and_its_text_keep_their_place_at_every_layer(gl_page, folder_of, viewport, language):
+    _, text, slider = open_layered_file(gl_page, folder_of, language, viewport=viewport)
+
+    places = []
+    for index in (0, MANY_LAYERS // 2, MANY_LAYERS - 1):
+        slider.fill(str(index))
+        expect(text).to_contain_text(f" {index + 1} / {MANY_LAYERS} ")
+        places.append((box_of(slider), box_of(text)))
+
+    assert places == [places[0]] * len(places)
+
+
+def touch(session, kind, x=None, y=None):
+    points = [] if x is None else [{"x": x, "y": y}]
+    session.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
+
+
+@pytest.mark.parametrize("viewport", [SHORT_LANDSCAPES[0], SMALL_LANDSCAPE], ids=["844", "568"])
+def test_a_drag_in_one_direction_never_takes_the_layer_back(gl_page, folder_of, viewport):
+    page, _, slider = open_layered_file(gl_page, folder_of, "de", viewport=viewport, has_touch=True, is_mobile=True)
+    slider.fill("0")
+    slider.evaluate("""input => { window.draggedLayers = [];
+        input.addEventListener('input', () => window.draggedLayers.push(+input.value)); }""")
+    bounds = box_of(slider)
+    middle = bounds["y"] + bounds["height"] / 2
+    start, end = round(bounds["x"]) + 8, round(bounds["x"] + bounds["width"]) - 8
+    session = page.context.new_cdp_session(page)
+
+    touch(session, "touchStart", start, middle)
+    for x in range(start + 1, end + 1):
+        touch(session, "touchMove", x, middle)
+    touch(session, "touchEnd")
+
+    layers = page.evaluate("window.draggedLayers")
+    assert layers[-1] > MANY_LAYERS * 0.9
+    assert layers == sorted(layers)
+
+
+# Near the start the text is several characters shorter than at the last layer
+@pytest.mark.parametrize("share", [0.05, 0.7], ids=["start", "beyond-middle"])
+@pytest.mark.parametrize("viewport", [SHORT_LANDSCAPES[0], SMALL_LANDSCAPE], ids=["844", "568"])
+def test_two_taps_on_the_same_place_give_the_same_layer(gl_page, folder_of, viewport, share):
+    page, _, slider = open_layered_file(gl_page, folder_of, "de", viewport=viewport, has_touch=True, is_mobile=True)
+    bounds = box_of(slider)
+    x, y = bounds["x"] + bounds["width"] * share, bounds["y"] + bounds["height"] / 2
+
+    page.touchscreen.tap(x, y)
+    expect(slider).not_to_have_value(str(MANY_LAYERS - 1))
+    first = slider.input_value()
+    page.touchscreen.tap(x, y)
+    wait_two_frames(page)
+
+    assert slider.input_value() == first

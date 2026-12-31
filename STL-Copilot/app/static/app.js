@@ -1156,6 +1156,9 @@ const loadErrorText = error => errText(/^\d+$/.test(error.message) ? 'netz' : er
 const fetchGeometry = url => loadGeometry(url).catch(error => { throw error instanceof TypeError ? new Error('netz') : error; });
 // The place of the size of a model is there before the model is, so that nothing jumps
 const sizePlace = () => h('div', { class: 'big model-size' }, h('div', null, h('b', null, h('span', null, '\u00a0')), h('span', null, t('dims'))));
+// The style gives the element the width of its widest text, so that the slider beside it does not move under the
+// finger. The digits are tabular: texts that differ only in their digits are equally wide
+const reserveWidestText = (element, texts) => { element.dataset.widest = [...new Set(texts.map(x => x.replace(/\d/g, '0')))].join('\n'); };
 async function showModel(e, { pane, tools, toolRow, size }, fact, alive, none) {
   const busy = h('div', { class: 'spinner', role: 'status', 'aria-label': t('loading') }); pane.append(busy);
   const url = `/api/v1/files/${e.id}/geometry?g=2&v=${e.mtime}`;
@@ -1169,7 +1172,9 @@ async function showModel(e, { pane, tools, toolRow, size }, fact, alive, none) {
     toolRow.append(h('button', { type: 'button', class: 'btn small', onclick: () => s.reset() }, t('reset')), h('button', { type: 'button', class: 'btn small', onclick: () => s.reset(0, 1.5) }, t('top')), toggle(t('grid'), true, x => s.setGrid(x)));
     if (e.kind === 'gcode') {
       const ls = s.layers(), out = h('output', null); fact('layers', nf(ls.length));
-      const set = i => { s.setEnd(ls[i].end); out.textContent = `${t('layer')} ${i + 1} / ${ls.length} · ${nf(ls[i].z, 2)} mm`; };
+      const layerText = i => `${t('layer')} ${i + 1} / ${ls.length} · ${nf(ls[i].z, 2)} mm`;
+      const set = i => { s.setEnd(ls[i].end); out.textContent = layerText(i); };
+      reserveWidestText(out, ls.map((_, i) => layerText(i)));
       tools.append(h('label', { class: 'layers' }, out, h('input', { type: 'range', min: '0', max: String(ls.length - 1), value: String(ls.length - 1), 'aria-label': t('layer'), oninput: ev => set(+ev.target.value) }))); set(ls.length - 1); return;
     }
     fact('volume', nf(m.vol / 1000, 1) + ' cm³'); fact('triangles', nf(m.tri));
