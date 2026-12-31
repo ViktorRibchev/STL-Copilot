@@ -165,10 +165,11 @@ function field(label, input, hint) { return h('label', { class: 'field' }, h('sp
 // ------------------------------------------------------------ Rahmen
 let main, treeBox, treeButton, menuButton, menu, kpis, scanLine, loadBar, barTimer;
 function shell() {
-  const q = h('input', { type: 'search', placeholder: t('search'), 'aria-label': t('search'), 'aria-keyshortcuts': '/' });
-  let timer; q.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => { const v = q.value.trim(); if (v) go('#/liste?q=' + encodeURIComponent(v)); else if (location.hash.includes('q=')) go('#/'); }, 300); });
+  const q = h('input', { type: 'search', 'aria-label': t('search'), 'aria-keyshortcuts': '/', oninput: applySearchWordSoon });
+  const rescan = guard(async () => { await api('/scan', { method: 'POST' }); setTimeout(() => watchScan(true), 300); });
   const items = [['settings', '#/einstellungen/darstellung'], ...(me.role === 'admin' ? [['update', '#/update']] : []), ['help', '#/hilfe'], ['support', '#/spenden'], ['developer', '#/entwickler']];
   menu = h('div', { class: 'popover', id: 'account-menu', hidden: true }, h('div', { class: 'who' }, desktop ? h('span', { class: 'muted' }, t('this_pc')) : [h('strong', null, me.name), h('span', { class: 'muted' }, t(me.role))]),
+    me.can_write && h('button', { type: 'button', class: 'm-scan', onclick: () => { menuButton.focus(); rescan(); } }, t('scan')),
     items.map(([k, u]) => h('a', { href: u, class: 'm-' + k }, t(k))), !desktop && h('button', { type: 'button', onclick: guard(async () => { await api('/logout', { method: 'POST' }); me = null; location.hash = ''; start(); }) }, t('logout')));
   // Safari does not focus a clicked button, and Escape and leaving the menu depend on the focus
   menuButton = h('button', { type: 'button', class: 'btn', 'aria-haspopup': 'true', 'aria-label': t('menu'), 'aria-expanded': 'false', 'aria-controls': menu.id, onclick: e => { e.stopPropagation(); menuButton.focus(); setMenuOpen(menu.hidden); } }, icon('menu'), h('span', { class: 'wide' }, t('menu')));
@@ -183,13 +184,15 @@ function shell() {
   app.replaceChildren(h('button', { type: 'button', class: 'btn skip', onclick: () => main.focus() }, t('skip')), h('header', { class: 'bar' }, treeButton,
     h('a', { class: 'brand', href: '#/' }, h('img', { src: 'logo-klein.svg', alt: '', width: 32, height: 32 }), h('span', { class: 'wide' }, 'STL-Copilot')),
     h('div', { class: 'search' }, icon('search'), q),
-    h('a', { class: 'btn ghost wide', href: '#/spenden' }, icon('heart'), t('support')),
     canManage() && iconBtn('upload', t('upload'), () => { const pick = h('input', { type: 'file', multiple: true, onchange: () => guard(uploadDialog)([...pick.files]) }); pick.click(); }),
-    me.can_write && iconBtn('refresh', t('scan'), guard(async () => { await api('/scan', { method: 'POST' }); setTimeout(() => watchScan(true), 300); })),
+    me.can_write && iconBtn('refresh', t('scan'), rescan, 'wide'),
     h('div', { class: 'menu', onfocusout: closeMenuWhenFocusLeaves }, menuButton, menu)),
   h('div', { class: 'body' }, side, h('div', { class: 'shade', onclick: () => setTreeOpen(false) }), h('div', { class: 'content' }, loadBar, scanLine, kpis, main)));
-  shell.q = q; loadTree(); loadStats(); watchScan();
+  shell.q = q; showSearchPlaceholder(); showUpdateState(); buildFilters(); loadTree(); loadStats(); watchScan();
 }
+function showSearchPlaceholder() { if (shell.q) shell.q.placeholder = t(narrowScreen.matches ? 'search_short' : 'search'); }
+const narrowScreen = matchMedia('(max-width:560px)');
+narrowScreen.addEventListener('change', showSearchPlaceholder);
 function setMenuOpen(open) { menu.hidden = !open; menuButton.setAttribute('aria-expanded', String(open)); }
 // No new target means a click: Safari does not focus a clicked menu link, and closing here would swallow that click
 function closeMenuWhenFocusLeaves(e) { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setMenuOpen(false); }
@@ -205,12 +208,14 @@ function focusSearchOnSlash(e) {
   if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || !shell.q?.isConnected || viewer || isTypingTarget(e.target) || isDialogOpen()) return;
   e.preventDefault(); shell.q.focus();
 }
+// preventDefault keeps the browser from emptying the search field on its own, which would search again
 function closeOnEscape(e) {
   if (e.key !== 'Escape' || !menu?.isConnected || isDialogOpen()) return;
   const actions = openActionMenu();
   if (actions) { e.preventDefault(); actions.hidePopover(); actionMenuButton(actions).focus(); }
-  else if (!menu.hidden) { setMenuOpen(false); menuButton.focus(); }
-  else if (document.body.classList.contains('side-open')) { setTreeOpen(false); treeButton.focus(); }
+  else if (!menu.hidden) { e.preventDefault(); setMenuOpen(false); menuButton.focus(); }
+  else if (document.body.classList.contains('side-open')) { e.preventDefault(); setTreeOpen(false); treeButton.focus(); }
+  else if (e.target === shell.q) { e.preventDefault(); leaveSearchField(); }
 }
 document.addEventListener('click', () => { if (menu) setMenuOpen(false); });
 addEventListener('keydown', focusSearchOnSlash);
@@ -279,16 +284,126 @@ function markCurrent(link, current) {
   link.classList.toggle('on', current);
   if (current) link.setAttribute('aria-current', 'page'); else link.removeAttribute('aria-current');
 }
-const markByAddress = links => links?.forEach(a => markCurrent(a, a.getAttribute('href') === currentHash()));
-const KPI = [['ext', '.stl', 'STL'], ['ext', '.3mf', '3MF'], ['ext', '.step,.stp', 'STEP'], ['ext', '.obj', 'OBJ'], ['ext', '.glb', 'GLB'], ['kind', 'gcode'], ['kind', 'image'], ['kind', 'pdf'], ['kind', 'markdown'], ['kind', 'text'], ['kind', 'video'], ['kind', 'audio'], ['kind', 'archive'], ['kind', 'cad'], ['kind', 'other']];
-async function loadStats() {
-  let s; try { s = await api('/stats'); } catch { return; }
-  const chip = (href, label, n) => h('a', { class: 'kpi', href }, h('b', null, nf(n)), h('span', null, label));
-  kpis.replaceChildren(chip('#/liste?projects=1', t('projects'), s.projects), chip('#/liste?favorites=1', t('favorites'), s.favorites),
-    ...KPI.map(([f, v, label]) => { const n = v.split(',').reduce((a, x) => a + (s[f][x] || 0), 0); return n ? chip(`#/liste?${f}=${v}`, label || t(v), n) : ''; }));
-  markKpi();
+// ------------------------------------------------------------ Search and filters: the address of a list holds both
+const SEARCH_DELAY_MS = 300;
+const FILTER_KEYS = ['ext', 'kind', 'favorites', 'projects', 'published', 'under'];
+// A file type and the projects (which are folders) exclude each other; the favorites combine with everything
+const EXCLUSIVE_KEYS = ['ext', 'kind', 'projects', 'published'];
+const listAddress = params => '#/liste?' + params;
+// The parameters of a list, or null when the address is another page
+function listParams(address = currentHash()) {
+  const [path, query] = address.slice(1).split('?');
+  return path === '/liste' ? new URLSearchParams(query) : null;
 }
-function markKpi() { markByAddress(kpis?.querySelectorAll('a')); }
+function without(params, keys) { const rest = new URLSearchParams(params); keys.forEach(key => rest.delete(key)); return rest; }
+
+const folderNames = new Map(); // the server reads a folder from disk, so each name is asked once
+function folderName(id) {
+  if (!folderNames.has(id)) folderNames.set(id, api('/folders/' + id).then(r => r.folder.name, error => {
+    if (error.status === 404) return null;
+    folderNames.delete(id); throw error;
+  }));
+  return folderNames.get(id);
+}
+async function withoutLostFolders(params) {
+  const reachable = new URLSearchParams(params);
+  for (const key of ['from', 'under']) if (reachable.has(key) && await folderName(reachable.get(key)) === null) reachable.delete(key);
+  return reachable;
+}
+// Asks the server about a search. A folder can go after its name was learned: it is forgotten and asked for again
+async function askInFolders(params, ask) {
+  const reachable = await withoutLostFolders(params);
+  try { return await ask(reachable); } catch (error) {
+    if (error.status !== 404 || !reachable.has('under')) throw error;
+    folderNames.delete(reachable.get('under'));
+    return ask(await withoutLostFolders(params));
+  }
+}
+
+let searchTimer;
+function applySearchWordSoon() { clearTimeout(searchTimer); searchTimer = setTimeout(guard(applySearchWord), SEARCH_DELAY_MS); }
+async function applySearchWord() {
+  const word = shell.q.value.trim(), list = listParams();
+  if (word) searchFor(word, list);
+  else if (list?.has('q')) await dropSearchWord(list);
+}
+function searchFor(word, list) {
+  const next = without(list || '', ['page']), folder = !list && location.hash.match(/^#\/o\/(\d+)/)?.[1];
+  next.set('q', word);
+  if (folder) next.set('from', folder);
+  // The first search adds a step to the history, typing on replaces it, so that Back leads to where it began
+  if (list && (list.has('q') || history.state?.isSearch)) showInPlace(listAddress(next));
+  else showAsNewStep({ isSearch: true, startedAt: currentHash() }, listAddress(next));
+}
+async function dropSearchWord(list) {
+  const rest = without(list, ['q', 'page']);
+  if (FILTER_KEYS.some(key => rest.has(key))) showInPlace(listAddress(rest));
+  else await leaveSearch(list);
+}
+function leaveSearchField() {
+  clearTimeout(searchTimer); shell.q.value = '';
+  const list = listParams();
+  if (list) guard(leaveSearch)(list);
+}
+async function leaveSearch(list) {
+  const from = list.get('from'), origin = from && await folderName(from) !== null ? '#/o/' + from : '#/';
+  // Going back also restores the scroll position of the page the search began on
+  if (history.state?.startedAt === origin) history.back(); else showInPlace(origin);
+}
+function showAsNewStep(state, address) { history.pushState(state, '', address); route(); }
+function showInPlace(address) { history.replaceState({ isSearch: true, startedAt: history.state?.startedAt }, '', address); route(); }
+
+// A side bar link is current only when its condition is the only one; the page and the folder a search began in are none
+function conditionsOf(address) {
+  const [path, query] = address.slice(1).split('?');
+  return `${path}?${without(query, ['page', 'from'])}`;
+}
+const markSideLinks = () => document.querySelectorAll('.side-link').forEach(a => markCurrent(a, conditionsOf(a.getAttribute('href')) === conditionsOf(currentHash())));
+
+const KPI = [['ext', '.stl', 'STL'], ['ext', '.3mf', '3MF'], ['ext', '.step,.stp', 'STEP'], ['ext', '.obj', 'OBJ'], ['ext', '.glb', 'GLB'], ['kind', 'gcode'], ['kind', 'image'], ['kind', 'pdf'], ['kind', 'markdown'], ['kind', 'text'], ['kind', 'video'], ['kind', 'audio'], ['kind', 'archive'], ['kind', 'cad'], ['kind', 'other']];
+const typeFilter = ([key, value, label]) => ({ key, value, label: () => label || t(value), count: s => value.split(',').reduce((sum, x) => sum + (s[key][x] || 0), 0) });
+const FILTERS = [
+  { key: 'projects', value: '1', label: () => t('projects'), count: s => s.projects },
+  { key: 'favorites', value: '1', label: () => t('favorites'), count: s => s.favorites },
+  ...KPI.map(typeFilter),
+];
+// On a list a filter is a switch: it joins the search, or leaves it when it is already active
+function toggled(params, { key, value }) {
+  const next = without(params, ['page']);
+  if (params.get(key) === value) return without(next, key === 'projects' ? ['projects', 'published'] : [key]);
+  const rest = EXCLUSIVE_KEYS.includes(key) ? without(next, EXCLUSIVE_KEYS) : next;
+  rest.set(key, value);
+  return rest;
+}
+// The links stay while their numbers and addresses change, so that the focus stays on the pressed one
+let filterLinks = [], filterCounts = null, countedSearch = '', countRequest = 0;
+function buildFilters() {
+  filterLinks = FILTERS.map(filter => ({ filter, link: h('a', { class: 'kpi', hidden: true }, h('b', null), h('span', null, filter.label())) }));
+  kpis.replaceChildren(...filterLinks.map(x => x.link));
+}
+function markKpi() {
+  const list = listParams();
+  for (const { filter, link } of filterLinks) {
+    const active = list?.get(filter.key) === filter.value, n = filterCounts ? filter.count(filterCounts) : 0;
+    link.setAttribute('href', listAddress(toggled(list || new URLSearchParams(), filter)));
+    link.firstChild.textContent = nf(n);
+    link.hidden = !filterCounts || (!n && !active);
+    link.classList.toggle('on', active);
+    if (active) link.setAttribute('aria-current', 'true'); else link.removeAttribute('aria-current');
+  }
+}
+// What of the address changes the numbers on the filters
+function searchToCount() {
+  const list = listParams();
+  return String(new URLSearchParams([...list || []].filter(([key]) => key === 'q' || key === 'from' || FILTER_KEYS.includes(key))));
+}
+async function loadStats() {
+  const request = ++countRequest, search = countedSearch = searchToCount();
+  let counts;
+  try { counts = await askInFolders(new URLSearchParams(search), params => api('/stats?' + params)); } catch { return; }
+  if (request !== countRequest) return;
+  filterCounts = counts; markKpi();
+}
 let scanTimer;
 async function watchScan(started) {
   clearTimeout(scanTimer); let s; try { s = await api('/scan'); } catch { return; }
@@ -639,7 +754,8 @@ async function route() {
   const same = hash === lastHash, y = history.state?.y ?? (viaTrail ? places.get(hash) : 0) ?? 0; dirtyEditor = viaTrail = settled = false; lastHash = hash;
   const id = ++run, [path, query] = hash.slice(1).split('?'), p = path.split('/').filter(Boolean), params = new URLSearchParams(query);
   if (shell.q && document.activeElement !== shell.q) shell.q.value = params.get('q') || '';
-  markTree(); markKpi(); markByAddress(document.querySelectorAll('.side-link'));
+  markTree(); markKpi(); markSideLinks();
+  if (searchToCount() !== countedSearch) loadStats();
   setBusy(true);
   kpis.hidden = ['einstellungen', 'hilfe', 'spenden', 'entwickler', 'update'].includes(p[0]);
   try {
@@ -761,15 +877,44 @@ function descriptionBox(folder, d, entries) {
   };
   show(); return { box, addDescription };
 }
+// Links side by side, one of them current
+function linkSwitch(cls, label, choices) {
+  return h('nav', { class: 'segment ' + cls, 'aria-label': label }, choices.map(({ text, params, current }) => h('a', { href: listAddress(params), 'aria-current': current }, text)));
+}
+function folderSwitch(params, name) {
+  const next = without(params, ['page', 'under']), inFolder = new URLSearchParams(next);
+  inFolder.set('under', params.get('from'));
+  const narrowed = params.has('under');
+  return linkSwitch('folder-scope', t('folder'), [
+    { text: t('everywhere'), params: next, current: narrowed ? null : 'true' },
+    { text: t('in_folder', name), params: inFolder, current: narrowed ? 'true' : null },
+  ]);
+}
+function nothingFound(params) {
+  const active = FILTER_KEYS.filter(key => params.has(key));
+  const onlyFavorites = !params.get('q') && active.join() === 'favorites';
+  const reset = () => go(listAddress(without(params, [...FILTER_KEYS, 'page'])));
+  return h('div', { class: 'empty' }, h('p', null, t(onlyFavorites ? 'no_favs' : 'no_hits')),
+    active.length > 0 && h('button', { type: 'button', class: 'btn', onclick: reset }, t('reset_filters')));
+}
 async function listPage(params) {
   const page = +params.get('page') || 1;
-  const load = () => { const q = new URLSearchParams(params); q.set('page', page); q.set('per_page', prefs.perPage); q.set('sort', prefs.sort); return api('/entries?' + q); };
+  const load = () => askInFolders(params, async reachable => {
+    const q = new URLSearchParams(reachable); q.set('page', page); q.set('per_page', prefs.perPage); q.set('sort', prefs.sort);
+    return { ...await api('/entries?' + q), search: reachable };
+  });
   let d = await load(); const box = h('div', null);
+  const from = d.search.get('from'), fromName = from && await folderName(from);
   const title = params.get('q') ? `„${params.get('q')}“` : params.get('projects') ? t('projects') : params.get('favorites') ? t('favorites') : (KPI.find(k => params.get(k[0]) === k[1])?.[2] || t(params.get('kind') || 'all'));
-  const draw = () => { clearCards(box); box.replaceChildren(d.total ? entryList(d.entries, true) : h('p', { class: 'empty' }, params.get('favorites') ? t('no_favs') : t('no_hits'))); }; draw();
+  const draw = () => { clearCards(box); box.replaceChildren(d.total ? entryList(d.entries, true) : nothingFound(d.search)); }; draw();
+  const publishedChoice = ([value, key]) => {
+    const next = without(params, ['page', 'published']); if (value) next.set('published', value);
+    return { text: t(key), params: next, current: (params.get('published') || '') === value ? 'page' : null };
+  };
   const pages = Math.ceil(d.total / prefs.perPage), to = n => { const q = new URLSearchParams(params); q.set('page', n); return '#/liste?' + q; };
   return h('div', null, h('div', { class: 'head' }, h('div', { class: 'title' }, h('h1', null, title), h('span', { class: 'muted' }, t('nhits', d.total))), viewBar(draw, guard(async () => { d = await load(); draw(); }))),
-    d.makerworld && params.get('projects') && h('nav', { class: 'segment pub-filter', 'aria-label': t('mw_tag') }, [['', 'mw_all'], ['true', 'mw_yes'], ['false', 'mw_no']].map(([v, k]) => { const q = new URLSearchParams(params); q.delete('page'); if (v) q.set('published', v); else q.delete('published'); return h('a', { href: '#/liste?' + q, 'aria-current': (params.get('published') || '') === v ? 'page' : null }, t(k)); })), box,
+    fromName && folderSwitch(d.search, fromName),
+    d.makerworld && params.get('projects') && linkSwitch('pub-filter', t('mw_tag'), [['', 'mw_all'], ['true', 'mw_yes'], ['false', 'mw_no']].map(publishedChoice)), box,
     pages > 1 && h('nav', { class: 'pager' }, page > 1 && h('a', { class: 'btn', href: to(page - 1) }, icon('left')), h('span', null, `${page} / ${pages}`), page < pages && h('a', { class: 'btn', href: to(page + 1) }, icon('right'))));
 }
 
@@ -943,9 +1088,16 @@ const HELPER = `  update:
     volumes:
       - daten:/data
       - /var/run/docker.sock:/var/run/docker.sock`;
-function markUpdate(u) {
-  document.querySelector('.menu > .btn')?.classList.toggle('news', u.newer); document.querySelector('.m-update .badge')?.remove();
-  if (u.newer) document.querySelector('.m-update')?.append(h('span', { class: 'badge' }, u.latest));
+// The last answer of /update is kept, because shell() builds the menu again after a change of language
+let lastUpdate = null;
+function markUpdate(u) { lastUpdate = u; showUpdateState(); }
+function showUpdateState() {
+  if (!lastUpdate) return;
+  const link = document.querySelector('.m-update');
+  document.querySelector('.menu > .btn')?.classList.toggle('news', lastUpdate.newer); link?.querySelector('.badge')?.remove();
+  if (!link) return;
+  link.hidden = !lastUpdate.check;
+  if (lastUpdate.newer) link.append(h('span', { class: 'badge' }, lastUpdate.latest));
 }
 async function updatePage(force) {
   const u = await api('/update' + (force ? '?force=true' : '')), box = h('div', { class: 'prose page' });

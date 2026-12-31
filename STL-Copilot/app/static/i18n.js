@@ -1,5 +1,6 @@
 const T = {
-  search: ['Suchen in Namen und Beschreibungen', 'Search names and descriptions'],
+  search: ['Suchen in Namen und Beschreibungen', 'Search names and descriptions'], search_short: ['Suchen', 'Search'],
+  everywhere: ['Überall', 'Everywhere'], in_folder: [n => `In „${n}“`, n => `In “${n}”`], reset_filters: ['Filter zurücksetzen', 'Reset filters'],
   overview: ['Übersicht', 'Overview'], all: ['Alles', 'Everything'], projects: ['Projekte', 'Projects'],
   favorites: ['Favoriten', 'Favourites'], libraries: ['Bibliotheken', 'Libraries'], menu: ['Menü', 'Menu'],
   skip: ['Zum Inhalt springen', 'Skip to content'], retry: ['Erneut versuchen', 'Try again'], to_overview: ['Zur Übersicht', 'Go to overview'],

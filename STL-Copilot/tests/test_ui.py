@@ -1,6 +1,7 @@
 """Browser tests for the main flows of the interface. Skipped when Playwright is not installed."""
 import os
 import re
+import shutil
 import socket
 import struct
 import subprocess
@@ -9,6 +10,7 @@ import time
 import urllib.request
 import zlib
 from pathlib import Path
+from urllib.parse import parse_qsl, urlsplit
 
 import pytest
 
@@ -1199,8 +1201,8 @@ def test_projects_list_marks_the_side_link_and_the_filter(page):
     chip = page.get_by_role("group", name="Filters").get_by_role("link", name="Projects")
 
     expect(side).to_have_attribute("aria-current", "page")
-    expect(chip).to_have_attribute("aria-current", "page")
-    expect(current_links(page)).to_have_count(2)
+    expect(chip).to_have_attribute("aria-current", "true")
+    expect(current_links(page)).to_have_count(1)
     assert background(side) != background(side_link(page, "Favourites"))
 
 
@@ -2145,3 +2147,466 @@ def test_back_returns_to_the_same_place_below_a_long_description(sized_page, scr
     expect_cut(page)
     wait_two_frames(page)
     assert top_of(entry(page, "part8.stl")) == place
+
+
+# ---------------------------------------------------------------- Search and filters
+
+# A word of their own, so that nothing else in the collection matches them
+WIDGET_FILES = ["Widget box/widget_a.stl", "Widget box/widget_plate.gcode", "Widget box/Deeper/widget_deep.stl",
+                "widget_out.stl"]
+# Folders first: the two folders and the four files
+WIDGET_HITS = ["Deeper", "Widget box", "widget_a.stl", "widget_deep.stl", "widget_out.stl", "widget_plate.gcode"]
+WIDGET_STL = ["widget_a.stl", "widget_deep.stl", "widget_out.stl"]
+BOX_HITS = ["Deeper", "widget_a.stl", "widget_deep.stl", "widget_plate.gcode"]
+# Longer than the pause after which the field starts to search
+TYPING_PAUSE_MS = 600
+MIN_PHONE_SEARCH_PX = 180
+FOLDER_NAME_REQUEST = re.compile(r"/api/v1/folders/\d+$")
+
+
+def rescan_until(page, query, total):
+    api_post(page, "/scan", {})
+    deadline = time.monotonic() + STARTUP_SECONDS
+    while time.monotonic() < deadline:
+        found = page.request.get(f"/api/v1/entries?{query}", headers=API_HEADERS).json()["total"]
+        if found == total:
+            return
+        time.sleep(0.05)
+    pytest.fail(f"/entries?{query} found {found} entries, expected {total}")
+
+
+def entry_id(page, name):
+    """The id of a folder or file anywhere below the libraries."""
+    found = page.request.get("/api/v1/entries", params={"q": name}, headers=API_HEADERS).json()["entries"]
+    return next(row["id"] for row in found if row["name"] == name)
+
+
+def add_files(root, *files):
+    for name in files:
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(TRIANGLE_STL)
+
+
+@pytest.fixture
+def gadgets(page, scrap_library):
+    root = scrap_library("Gadgets")
+    add_files(root, *WIDGET_FILES)
+    rescan_until(page, "q=widget", len(WIDGET_HITS))
+    return root
+
+
+def filter_link(page, name):
+    """The accessible name of a filter also holds its number."""
+    filters = page.get_by_role("group", name="Filters")
+    return filters.get_by_role("link", name=re.compile(rf"^\d+ ?{re.escape(name)}$"))
+
+
+def expect_filter(page, name, count, active=False):
+    link = filter_link(page, name)
+    expect(link.locator("b")).to_have_text(str(count))
+    if active:
+        expect(link).to_have_attribute("aria-current", "true")
+    else:
+        expect(link).not_to_have_attribute("aria-current", "true")
+
+
+def expect_hits(page, names):
+    expect(entry_names(page)).to_have_text(names)
+
+
+def expect_search(page, **params):
+    expect(page).to_have_url(re.compile(r"#/liste\?"))
+    assert dict(parse_qsl(urlsplit(page.url).fragment.partition("?")[2])) == params
+
+
+def type_slowly(page, *parts):
+    search_box(page).click()
+    for part in parts:
+        search_box(page).press_sequentially(part)
+        page.wait_for_timeout(TYPING_PAUSE_MS)
+
+
+def folder_switch(page, name):
+    return page.get_by_role("navigation", name="Folder").get_by_role("link", name=name, exact=True)
+
+
+def reset_button(page):
+    return page.get_by_role("button", name="Reset filters")
+
+
+def search_from_box(page, word="widget"):
+    open_folder(page, "Gadgets", "Widget box")
+    search_box(page).fill(word)
+    expect(heading(page, f"„{word}“")).to_be_visible()
+    return str(entry_id(page, "Widget box"))
+
+
+def test_a_filter_joins_the_search_and_leaves_it_again(page, gadgets):
+    page.goto("/#/liste?q=widget")
+    expect_hits(page, WIDGET_HITS)
+    expect_filter(page, "STL", 3)
+
+    filter_link(page, "STL").click()
+    expect_hits(page, WIDGET_STL)
+    expect_search(page, q="widget", ext=".stl")
+    expect_filter(page, "STL", 3, active=True)
+    expect(filter_link(page, "STL")).to_be_focused()
+
+    filter_link(page, "STL").click()
+    expect_hits(page, WIDGET_HITS)
+    expect_search(page, q="widget")
+    expect_filter(page, "STL", 3)
+
+
+def test_file_types_and_projects_replace_each_other(page, gadgets):
+    page.goto("/#/liste?q=widget&ext=.stl")
+    expect_hits(page, WIDGET_STL)
+    expect_filter(page, "G-code", 1)
+
+    filter_link(page, "G-code").click()
+    expect_hits(page, ["widget_plate.gcode"])
+    expect_search(page, q="widget", kind="gcode")
+
+    filter_link(page, "Projects").click()
+    expect(filter_link(page, "Projects")).to_have_attribute("aria-current", "true")
+    expect_search(page, q="widget", projects="1")
+
+    filter_link(page, "STL").click()
+    expect_hits(page, WIDGET_STL)
+    expect_search(page, q="widget", ext=".stl")
+
+
+def test_published_goes_with_the_projects(page, gadgets):
+    page.goto("/#/liste?projects=1&published=true")
+
+    expect(filter_link(page, "Projects")).to_have_attribute("href", "#/liste?")
+    expect(filter_link(page, "STL")).to_have_attribute("href", "#/liste?ext=.stl")
+
+
+def test_favourites_combine_with_a_file_type(page, gadgets):
+    for name in ["widget_a.stl", "widget_plate.gcode"]:
+        page.request.put(f"/api/v1/favorites/{entry_id(page, name)}", headers=API_HEADERS)
+    page.goto("/#/liste?q=widget&ext=.stl")
+    expect_filter(page, "Favourites", 1)
+
+    filter_link(page, "Favourites").click()
+
+    expect_hits(page, ["widget_a.stl"])
+    expect_search(page, q="widget", ext=".stl", favorites="1")
+    expect_filter(page, "STL", 1, active=True)
+
+
+def test_changing_the_word_keeps_the_filter(page, gadgets):
+    page.goto("/#/liste?q=widget&ext=.stl")
+    expect_hits(page, WIDGET_STL)
+
+    search_box(page).fill("widget_d")
+
+    expect_hits(page, ["widget_deep.stl"])
+    expect_search(page, q="widget_d", ext=".stl")
+
+
+def test_filters_without_entries_are_hidden_unless_active(page, gadgets):
+    page.goto("/#/liste?q=widget_a&ext=.gcode")
+
+    expect_filter(page, "STL", 1)
+    expect(filter_link(page, "3MF")).to_be_hidden()
+    expect(filter_link(page, "Favourites")).to_be_hidden()
+    page.goto("/#/liste?q=widget_a&ext=.3mf")
+    expect_filter(page, "3MF", 0, active=True)
+
+
+def test_a_search_can_be_narrowed_to_the_folder_it_started_in(page, gadgets):
+    asked = []
+    box = search_from_box(page)
+    page.on("request", lambda request: asked.append(request.url) if FOLDER_NAME_REQUEST.search(request.url) else None)
+    expect_hits(page, WIDGET_HITS)
+    expect(folder_switch(page, "Everywhere")).to_have_attribute("aria-current", "true")
+
+    folder_switch(page, "In “Widget box”").click()
+
+    expect_hits(page, BOX_HITS)
+    expect(folder_switch(page, "In “Widget box”")).to_have_attribute("aria-current", "true")
+    expect_search(page, q="widget", **{"from": box}, under=box)
+    expect_filter(page, "STL", 2)
+    filter_link(page, "STL").click()
+    expect_hits(page, ["widget_a.stl", "widget_deep.stl"])
+    expect_search(page, q="widget", **{"from": box}, under=box, ext=".stl")
+    folder_switch(page, "Everywhere").click()
+    expect_hits(page, WIDGET_STL)
+    assert len(asked) <= 1, asked
+
+
+@pytest.mark.parametrize("reload", [True, False], ids=["asked anew", "name already known"])
+def test_the_list_works_after_the_folder_is_deleted(page, gadgets, reload):
+    search_from_box(page)
+    folder_switch(page, "In “Widget box”").click()
+    expect_hits(page, BOX_HITS)
+    shutil.rmtree(gadgets / "Widget box")
+    rescan_until(page, "q=widget", 1)
+
+    if reload:
+        page.reload()
+    else:
+        filter_link(page, "STL").click()
+
+    expect_hits(page, ["widget_out.stl"])
+    expect(page.get_by_role("navigation", name="Folder")).to_have_count(0)
+    expect_filter(page, "STL", 1, active=not reload)
+
+
+@pytest.mark.parametrize("word", ["widget_a", "widget"])
+def test_reset_filters_shows_the_results_of_the_word_alone(page, gadgets, word):
+    page.goto(f"/#/liste?q={word}&ext=.gcode&favorites=1")
+    expect(page.get_by_text("Nothing found")).to_be_visible()
+
+    reset_button(page).click()
+
+    expect_search(page, q=word)
+    expect(reset_button(page)).to_have_count(0)
+    expect(entry_names(page).first).to_be_visible()
+
+
+def test_reset_filters_is_offered_only_with_a_filter_or_folder(page, gadgets):
+    page.goto("/#/liste?q=nosuchword")
+    expect(page.get_by_text("Nothing found")).to_be_visible()
+    expect(reset_button(page)).to_have_count(0)
+
+    box = entry_id(page, "Widget box")
+    page.goto(f"/#/liste?q=widget_out&from={box}&under={box}")
+
+    reset_button(page).click()
+    expect_hits(page, ["widget_out.stl"])
+
+
+def test_back_after_slow_typing_leads_to_the_folder(page, gadgets):
+    open_folder(page, "Gadgets", "Widget box")
+
+    type_slowly(page, "wid", "get")
+    expect(heading(page, "„widget“")).to_be_visible()
+    page.go_back()
+
+    expect(heading(page, "Widget box")).to_be_visible()
+
+
+def test_escape_leads_to_the_folder_and_leaves_no_extra_step(page, gadgets):
+    open_folder(page, "Gadgets", "Widget box")
+    type_slowly(page, "wid", "get")
+
+    search_box(page).press("Escape")
+
+    expect(heading(page, "Widget box")).to_be_visible()
+    expect(search_box(page)).to_have_value("")
+    page.wait_for_timeout(TYPING_PAUSE_MS)
+    page.go_back()
+    expect(heading(page, "Gadgets")).to_be_visible()
+
+
+@pytest.mark.parametrize("address", ["/#/liste?q=widget&ext=.stl", "/#/liste?projects=1"])
+def test_escape_on_a_list_opened_directly_leads_to_the_overview(page, gadgets, address):
+    page.goto(address)
+    expect(entries(page).first).to_be_visible()
+
+    search_box(page).press("Escape")
+
+    expect(heading(page, "Libraries")).to_be_visible()
+
+
+@pytest.mark.parametrize("path, title", [(["Gadgets", "Widget box"], "Widget box"), ([], "Libraries")])
+def test_escape_cancels_a_waiting_search_and_stays_on_the_page(page, gadgets, path, title):
+    open_folder(page, *path)
+    address = page.url
+
+    search_box(page).fill("widget")
+    search_box(page).press("Escape")
+    page.wait_for_timeout(TYPING_PAUSE_MS)
+
+    expect(heading(page, title)).to_be_visible()
+    expect(search_box(page)).to_have_value("")
+    assert page.url == address
+
+
+def test_escape_closes_an_open_menu_and_leaves_the_search_alone(page, gadgets):
+    page.goto("/#/liste?q=widget")
+    more_button(page, "widget_a.stl").click()
+    expect(open_menu(page)).to_be_visible()
+    page.keyboard.press("/")
+    expect(search_box(page)).to_be_focused()
+
+    page.keyboard.press("Escape")
+
+    expect(open_menu(page)).to_have_count(0)
+    page.wait_for_timeout(TYPING_PAUSE_MS)
+    expect_search(page, q="widget")
+
+
+def test_emptying_the_field_keeps_the_filters(page, gadgets):
+    box = search_from_box(page)
+    filter_link(page, "STL").click()
+    expect_hits(page, WIDGET_STL)
+
+    search_box(page).fill("")
+    expect(heading(page, "STL")).to_be_visible()
+    expect_search(page, ext=".stl", **{"from": box})
+    search_box(page).fill("widget")
+    expect(heading(page, "„widget“")).to_be_visible()
+    page.go_back()
+
+    expect_hits(page, WIDGET_HITS)
+    expect_search(page, q="widget", **{"from": box})
+
+
+def test_emptying_the_field_without_a_filter_leads_back_to_the_folder(page, gadgets):
+    search_from_box(page)
+
+    search_box(page).fill("")
+
+    expect(heading(page, "Widget box")).to_be_visible()
+
+
+@pytest.mark.parametrize("word", ["0%", "_&#", "# grün.stl", "100%_&# grün"])
+def test_special_characters_reach_the_search_and_the_address(page, scrap_library, word):
+    root = scrap_library("Gadgets")
+    add_files(root, "100%_&# grün.stl", "1000 grun.stl")
+    rescan_until(page, "q=100", 2)
+    page.goto("/")
+
+    search_box(page).fill(word)
+
+    expect_hits(page, ["100%_&# grün.stl"])
+    expect_search(page, q=word)
+    page.reload()
+    expect_hits(page, ["100%_&# grün.stl"])
+    expect(search_box(page)).to_have_value(word)
+    filter_link(page, "STL").click()
+    expect_search(page, q=word, ext=".stl")
+
+
+def test_a_filter_leads_to_the_first_page(page, gadgets):
+    page.request.patch("/api/v1/me/prefs", data={"perPage": 2}, headers=API_HEADERS)
+    try:
+        page.goto("/#/liste?q=widget&page=2")
+        expect_hits(page, WIDGET_HITS[2:4])
+
+        filter_link(page, "STL").click()
+
+        expect_hits(page, WIDGET_STL[:2])
+        expect_search(page, q="widget", ext=".stl")
+    finally:
+        page.request.patch("/api/v1/me/prefs", data={"perPage": 48}, headers=API_HEADERS)
+
+
+@pytest.mark.parametrize("address, current", [("/#/liste?projects=1&page=2", 1),
+                                              ("/#/liste?projects=1&q=widget", 0),
+                                              ("/#/liste?projects=1&favorites=1", 0)])
+def test_a_side_link_is_current_only_for_its_condition_alone(page, gadgets, address, current):
+    page.goto(address)
+    expect(filter_link(page, "Projects")).to_have_attribute("aria-current", "true")
+
+    expect(page.get_by_role("navigation", name="Libraries").locator("[aria-current]")).to_have_count(current)
+
+
+@pytest.mark.parametrize("language", ["de", "en"])
+def test_filters_and_folder_switch_fit_a_narrow_phone(sized_page, scrap_library, language):
+    long_name = "Widget box " + "with a very long name " * 5
+    root = scrap_library("Gadgets")
+    add_files(root, f"{long_name.strip()}/widget_a.stl")
+    page = sized_page(viewport=NARROW_PHONE, has_touch=True)
+    rescan_until(page, "q=widget", 2)
+    box = entry_id(page, long_name.strip())
+    page.request.patch("/api/v1/me/prefs", data={"lang": language}, headers=API_HEADERS)
+    try:
+        page.goto(f"/#/liste?q=nosuchword&from={box}&under={box}")
+        switch = page.locator(".folder-scope a")
+        reset = page.locator(".empty button")
+        expect(switch).to_have_count(2)
+        expect(reset).to_be_visible()
+
+        for target in [switch.first, switch.last, reset]:
+            assert target.bounding_box()["height"] >= TOUCH_TARGET_PX
+        assert switch.last.bounding_box()["x"] + switch.last.bounding_box()["width"] <= NARROW_PHONE["width"]
+        expect_no_sideways_scroll(page)
+        page.goto(f"/#/liste?q=widget&from={box}")
+        expect(entry_names(page).first).to_be_visible()
+        expect(page.locator(".kpi:visible").first).to_be_visible()
+        expect_no_sideways_scroll(page)
+    finally:
+        page.request.patch("/api/v1/me/prefs", data={"lang": "auto"}, headers=API_HEADERS)
+
+
+@pytest.mark.parametrize("touch", [True, False])
+def test_on_a_phone_the_search_field_is_wide_and_readable(sized_page, touch):
+    page = sized_page(viewport=PHONE, has_touch=touch, is_mobile=touch)
+    page.goto("/")
+
+    expect(search_box(page)).to_have_attribute("placeholder", "Search")
+    assert search_box(page).bounding_box()["width"] >= MIN_PHONE_SEARCH_PX
+    expect_no_sideways_scroll(page)
+
+    resize_window(page, DESKTOP["width"], DESKTOP["height"])
+    expect(search_box(page)).to_have_attribute("placeholder", "Search names and descriptions")
+
+
+def test_on_a_phone_rescan_is_the_first_entry_of_the_menu(sized_page):
+    page = sized_page(viewport=PHONE, has_touch=True)
+    page.goto("/")
+    expect(page.locator("header .bar, header").get_by_role("button", name="Rescan folders")).to_have_count(0)
+    menu_button(page).click()
+    first = page.locator("#account-menu").locator("a:visible, button:visible").first
+    expect(first).to_have_text("Rescan folders")
+
+    with page.expect_request(lambda request: request.url.endswith("/api/v1/scan") and request.method == "POST"):
+        first.click()
+
+    expect(menu_button(page)).to_have_attribute("aria-expanded", "false")
+
+
+def test_on_the_desktop_rescan_stays_in_the_header_and_support_in_the_menu(page):
+    page.goto("/")
+    header = page.locator("header")
+    expect(header.get_by_role("button", name="Rescan folders")).to_be_visible()
+    expect(header.get_by_role("link", name="Support")).to_have_count(0)
+
+    menu_button(page).click()
+
+    expect(header.get_by_role("link", name="Support")).to_be_visible()
+    expect(page.locator(".m-scan")).to_be_hidden()
+
+
+def test_a_reader_has_no_rescan_in_the_phone_menu(visitor_of):
+    visitor = visitor_of("leser")
+    visitor.set_viewport_size(PHONE)
+
+    menu_button(visitor).click()
+
+    expect(visitor.get_by_role("link", name="Help")).to_be_visible()
+    expect(visitor.get_by_role("button", name="Rescan folders")).to_have_count(0)
+
+
+def choose_language(page, name):
+    page.goto("/#/einstellungen/darstellung")
+    page.get_by_role("radio", name=name, exact=True).click()
+
+
+@pytest.mark.parametrize("check", [True, False])
+def test_update_is_in_the_menu_only_while_the_server_checks(page, check):
+    def answer(route):
+        real = route.fetch().json()
+        route.fulfill(json={**real, "check": True, "newer": True, "latest": "99.0.0"} if check else real)
+
+    page.route("**/api/v1/update", answer)
+    with page.expect_response("**/api/v1/update"):
+        page.goto("/")
+    update_link = page.locator(".m-update")
+    try:
+        for language in [None, "Deutsch"]:
+            if language:
+                choose_language(page, language)
+                expect(page.locator("html")).to_have_attribute("lang", "de")
+            page.locator(".menu > .btn").click()
+            expect(page.locator(".m-help")).to_be_visible()
+            expect(update_link).to_be_visible() if check else expect(update_link).to_be_hidden()
+            expect(update_link.locator(".badge")).to_have_count(1 if check else 0)
+            page.keyboard.press("Escape")
+    finally:
+        page.request.patch("/api/v1/me/prefs", data={"lang": "auto"}, headers=API_HEADERS)

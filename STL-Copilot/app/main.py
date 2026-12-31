@@ -743,10 +743,8 @@ def tree(parent: int | None = None, user=User):
     return rows
 
 
-@api.get("/entries", tags=["Bibliothek"])
-def entries(q: str = "", kind: str = "", ext: str = "", favorites: bool = False, projects: bool = False,
-            published: bool | None = None, under: int | None = None, sort: str = "name", page: int = 1, per_page: int = 48, user=User):
-    """Suche und Filter über alle Bibliotheken oder unterhalb eines Ordners."""
+def entry_condition(q="", kind="", ext="", favorites=False, projects=False, published=None, under=None):
+    """WHERE clause over JOINS and its values, shared by the list and the numbers on its filters."""
     where, args = ["e.rel<>''"], []
     for word in scanner.fold(q).split()[:8]:
         where.append("e.search LIKE ? ESCAPE '\\'")
@@ -770,8 +768,15 @@ def entries(q: str = "", kind: str = "", ext: str = "", favorites: bool = False,
         if u["rel"]:
             where.append("substr(e.rel,1,?)=?")
             args += [len(u["rel"]) + 1, u["rel"] + "/"]
+    return " AND ".join(where), args
+
+
+@api.get("/entries", tags=["Bibliothek"])
+def entries(q: str = "", kind: str = "", ext: str = "", favorites: bool = False, projects: bool = False,
+            published: bool | None = None, under: int | None = None, sort: str = "name", page: int = 1, per_page: int = 48, user=User):
+    """Suche und Filter über alle Bibliotheken oder unterhalb eines Ordners."""
+    cond, args = entry_condition(q, kind, ext, favorites, projects, published, under)
     per_page, page = min(max(per_page, 1), 200), max(page, 1)
-    cond = " AND ".join(where)
     total = db.one(f"SELECT COUNT(*) AS n {JOINS} WHERE {cond}", user["id"], *args)["n"]
     rows = db.all_(f"SELECT {FIELDS} {JOINS} WHERE {cond} ORDER BY e.is_dir DESC, {SORTS.get(sort, SORTS['name'])}, e.id "
                    "LIMIT ? OFFSET ?", user["id"], *args, per_page, (page - 1) * per_page)
@@ -779,15 +784,28 @@ def entries(q: str = "", kind: str = "", ext: str = "", favorites: bool = False,
             "makerworld": bool(makerworld.config()["uid"])}
 
 
+def count_entries(user, **filters):
+    cond, args = entry_condition(**filters)
+    return db.one(f"SELECT COUNT(*) AS n {JOINS} WHERE {cond}", user["id"], *args)["n"]
+
+
+def count_files_by(column, user, **filters):
+    cond, args = entry_condition(**filters)
+    rows = db.all_(f"SELECT e.{column} AS value,COUNT(*) AS n {JOINS} WHERE {cond} AND e.is_dir=0 GROUP BY e.{column}",
+                   user["id"], *args)
+    return {r["value"]: r["n"] for r in rows}
+
+
 @api.get("/stats", tags=["Bibliothek"])
-def stats(user=User):
-    """Anzahl je Dateityp für die Filterleiste."""
-    ex = {r["ext"]: r["n"] for r in db.all_(
-        "SELECT ext,COUNT(*) AS n FROM entries WHERE is_dir=0 AND kind IN ('mesh','gcode') GROUP BY ext")}
-    kinds = {r["kind"]: r["n"] for r in db.all_("SELECT kind,COUNT(*) AS n FROM entries WHERE is_dir=0 GROUP BY kind")}
-    return {"ext": ex, "kind": kinds,
-            "projects": db.one("SELECT COUNT(*) AS n FROM entries WHERE project=1")["n"],
-            "favorites": db.one("SELECT COUNT(*) AS n FROM favorites WHERE user_id=?", user["id"])["n"]}
+def stats(q: str = "", kind: str = "", ext: str = "", favorites: bool = False, projects: bool = False,
+          published: bool | None = None, under: int | None = None, user=User):
+    """Anzahl je Filter der Filterleiste: so viele Einträge ergibt ein Druck auf den Filter."""
+    search = {"q": q, "favorites": favorites, "under": under}
+    return {"ext": count_files_by("ext", user, kind="mesh,gcode", **search),
+            "kind": count_files_by("kind", user, **search),
+            "projects": count_entries(user, projects=True, published=published, **search),
+            "favorites": count_entries(user, q=q, kind=kind, ext=ext, favorites=True, projects=projects,
+                                       published=published, under=under)}
 
 
 @api.put("/favorites/{eid}", tags=["Bibliothek"])
