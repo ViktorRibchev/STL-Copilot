@@ -4227,3 +4227,65 @@ def test_a_failed_full_resolution_is_explained_on_its_button(gl_page, folder_of,
     view.get_by_role("button", name="Full resolution").click()
 
     expect(view.locator(".tool-row").get_by_role("button", name=sentence)).to_be_visible()
+
+
+def open_slicer_message(page, folder_of):
+    folder_of("Scrap help", {"part.stl": TRIANGLE_STL})
+    open_large_view(page, "Scrap help", "part.stl")
+    return slicer_toast_link(page, "part.stl")
+
+
+def press_by_keyboard(page, link):
+    tab_to(page, link)
+    page.keyboard.press("Enter")
+
+
+def expect_help_that_stays(page):
+    expect(heading(page, "Help")).to_be_visible()
+    # A step back that undoes the link would arrive a moment later
+    page.wait_for_timeout(LATE_ANSWER_MS)
+    expect(heading(page, "Help")).to_be_visible()
+    assert page.url.endswith("#/hilfe")
+
+
+@pytest.mark.parametrize("press", [lambda page, link: link.click(), press_by_keyboard], ids=["mouse", "keyboard"])
+def test_the_help_link_of_the_slicer_message_leads_to_the_help_page(page, folder_of, press):
+    link = open_slicer_message(page, folder_of)
+
+    press(page, link)
+
+    expect_help_that_stays(page)
+    expect(page.locator(".viewer")).to_have_count(0)
+    expect(page.locator("[inert]")).to_have_count(0)
+    page.go_back()
+    expect(heading(page, "Scrap help")).to_be_visible()
+    expect(page.locator(".viewer")).to_have_count(0)
+
+
+def test_the_help_link_works_after_the_large_view_was_closed(page, folder_of):
+    link = open_slicer_message(page, folder_of)
+    page.keyboard.press("Escape")
+    expect(page.locator(".viewer")).to_have_count(0)
+
+    link.click()
+
+    expect_help_that_stays(page)
+    page.go_back()
+    expect(heading(page, "Scrap help")).to_be_visible()
+
+
+@pytest.mark.parametrize("click", [{"modifiers": ["Control"]}, {"modifiers": ["Meta"]}, {"modifiers": ["Shift"]},
+                                   {"button": "middle"}], ids=["ctrl", "cmd", "shift", "middle"])
+def test_a_help_link_opened_elsewhere_leaves_the_large_view_open(page, folder_of, click):
+    link = open_slicer_message(page, folder_of)
+    address = page.url
+    # What the browser then does with such a click depends on the system, so the test keeps it from doing it
+    page.evaluate("""() => addEventListener('click', click => {
+        window.isTakenByTheApp = click.defaultPrevented; click.preventDefault(); })""")
+
+    link.click(**click)
+    wait_two_frames(page)
+
+    assert not page.evaluate("window.isTakenByTheApp")
+    expect(page.locator(".viewer")).to_have_count(1)
+    assert page.url == address

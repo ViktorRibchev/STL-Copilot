@@ -517,7 +517,7 @@ const openSlicer = guard(async (e, which) => {
   if (e.kind === 'mesh' && which === 'bambu' && e.ext !== '.3mf') toast(t('slicer_prep'));
   const r = await api(`/files/${e.id}/slicer`, { method: 'POST', body: { slicer: which } });
   location.href = r.open;
-  toast(t('slicer_sent', SLICERS[which]), { action: h('a', { href: '#/hilfe', onclick: () => closeViewer() }, t('slicer_help')) });
+  toast(t('slicer_sent', SLICERS[which]), { action: h('a', { href: '#/hilfe', onclick: leaveViewerByLink }, t('slicer_help')) });
 });
 const downloadUrl = e => `/api/v1/${e.is_dir ? 'folders' : 'files'}/${e.id}/download`;
 const deleteFile = guard(async e => {
@@ -1140,9 +1140,15 @@ function fileActions(e) {
   return h('div', { class: 'actions' }, preferred && h('button', { type: 'button', class: 'btn primary slicer', onclick: () => openSlicer(e, preferred) }, icon('print'), t('open_in', SLICERS[preferred])),
     download, actionMenu(t('more_actions', e.name), rare), onPhone && (e.kind === 'mesh' || e.kind === 'gcode') && h('p', { class: 'muted small' }, t('phone_hint')));
 }
-function showInFolder(e) {
-  const folder = '#/o/' + e.parent;
-  closeViewer(true); history.replaceState(null, '', folder); dropWaitingWord(folder); route();
+function showInFolder(e) { leaveViewerFor('#/o/' + e.parent); }
+// The page takes the history step of the large view. closeViewer() would step back and undo the way to it
+function leaveViewerFor(address) {
+  closeViewer(true); history.replaceState(null, '', address); dropWaitingWord(address); route();
+}
+// Without a large view, and for a new tab or window, the link stays a plain link
+function leaveViewerByLink(click) {
+  if (!viewer || opensElsewhere(click)) return;
+  click.preventDefault(); leaveViewerFor(click.currentTarget.getAttribute('href'));
 }
 // A failed request without a code of the server only has its HTTP status, which says nothing to the user
 const loadErrorText = error => errText(/^\d+$/.test(error.message) ? 'netz' : error.message);
