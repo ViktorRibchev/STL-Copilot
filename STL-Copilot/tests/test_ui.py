@@ -4448,3 +4448,194 @@ def test_two_taps_on_the_same_place_give_the_same_layer(gl_page, folder_of, view
     wait_two_frames(page)
 
     assert slider.input_value() == first
+
+
+# 256 bytes in UTF-8, one more than a file name can have, so the server itself refuses the upload
+UNBROKEN_NAME = "я" * 126 + ".stl"
+SECOND_UNBROKEN_NAME = "ю" * 126 + ".stl"
+SMALLEST_PHONE = {"width": 320, "height": 568}
+WORDS_BROKEN_IN_TWO = r"""element => [...element.textContent.matchAll(/\S+/g)].filter(word => {
+    const range = document.createRange();
+    range.setStart(element.firstChild, word.index);
+    range.setEnd(element.firstChild, word.index + word[0].length);
+    return range.getClientRects().length > 1;
+}).map(word => word[0])"""
+
+
+def upload_from_the_header(page, *names):
+    with page.expect_file_chooser() as chooser:
+        page.locator("header").get_by_role("button", name="Upload").click()
+    chooser.value.set_files([{"name": name, "mimeType": "model/stl", "buffer": TRIANGLE_STL.encode()}
+                             for name in names])
+    dialog = page.get_by_role("dialog")
+    dialog.get_by_role("button", name="Upload", exact=True).click()
+    return dialog
+
+
+def refused(name):
+    return f"{name}: The file name is too long."
+
+
+def expect_inside(box, outer):
+    assert outer["x"] <= box["x"] and box["x"] + box["width"] <= outer["x"] + outer["width"], (box, outer)
+    assert outer["y"] <= box["y"] and box["y"] + box["height"] <= outer["y"] + outer["height"], (box, outer)
+
+
+def sideways_overflow(locator):
+    return locator.evaluate("element => element.scrollWidth - element.clientWidth")
+
+
+def upload_parts(dialog):
+    return [dialog.locator("select"), dialog.locator("ul"), dialog.get_by_role("alert"),
+            *dialog.get_by_role("button").all()]
+
+
+@pytest.mark.parametrize("viewport", [DESKTOP_WIDE, PHONE], ids=["1440", "390"])
+def test_a_refused_long_name_stays_inside_the_upload_dialog(sized_page, scrap_library, viewport):
+    scrap_library("Scrap long upload")
+    page = sized_page(viewport=viewport)
+    open_folder(page, "Scrap long upload")
+
+    dialog = upload_from_the_header(page, UNBROKEN_NAME)
+
+    message = dialog.get_by_role("alert")
+    expect(message).to_have_text(refused(UNBROKEN_NAME))
+    outer = box_of(dialog)
+    for part in upload_parts(dialog):
+        expect_inside(box_of(part), outer)
+    assert sideways_overflow(dialog) <= 0
+    assert sideways_overflow(message) <= 0
+
+
+# Letters from narrow to the widest, each two bytes in UTF-8 and therefore refused at this length
+@pytest.mark.parametrize("touch", [False, True], ids=["mouse", "touch"])
+@pytest.mark.parametrize("letter", ["я", "ж", "Щ"])
+def test_a_refused_long_name_fits_the_smallest_phone_without_scrolling(sized_page, scrap_library, letter, touch):
+    scrap_library("Scrap small upload")
+    page = sized_page(viewport=SMALLEST_PHONE, has_touch=touch)
+    open_folder(page, "Scrap small upload")
+    name = letter * 126 + ".stl"
+
+    dialog = upload_from_the_header(page, name)
+
+    message = dialog.get_by_role("alert")
+    expect(message).to_have_text(refused(name))
+    outer = box_of(dialog)
+    for part in upload_parts(dialog):
+        expect_inside(box_of(part), outer)
+    assert dialog.evaluate("element => element.scrollHeight - element.clientHeight") <= 0
+    assert sideways_overflow(dialog) <= 0
+    assert message.evaluate("element => element.scrollHeight - element.clientHeight") <= 0
+
+
+# What the user sees just above the lower edge of the dialog, and just above the buttons
+IS_COVERED_BY_THE_FOOTER = """dialog => {
+    const box = dialog.getBoundingClientRect();
+    const footer = dialog.querySelector('.welcome-foot').getBoundingClientRect();
+    const background = element => getComputedStyle(element).backgroundColor;
+    const isOpaque = background(dialog.querySelector('.welcome-foot')) === background(dialog);
+    return isOpaque && [box.bottom - 3, footer.top + 3].every(y => [0.1, 0.5, 0.9].every(share =>
+        document.elementFromPoint(footer.left + footer.width * share, y).closest('.welcome-foot')));
+}"""
+
+
+def test_the_buttons_stay_in_view_when_the_upload_dialog_has_to_scroll(sized_page, scrap_library):
+    scrap_library("Scrap tall upload")
+    page = sized_page(viewport=SMALLEST_PHONE, has_touch=True)
+    open_folder(page, "Scrap tall upload")
+
+    dialog = upload_from_the_header(page, "Щ" * 126 + ".stl", "Ш" * 126 + ".stl")
+
+    message = dialog.get_by_role("alert")
+    expect(message).to_contain_text(refused("Ш" * 126 + ".stl"))
+    assert dialog.evaluate("element => element.scrollHeight - element.clientHeight") > 0
+    footer = dialog.locator(".welcome-foot")
+    buttons = dialog.get_by_role("button").all()
+    for button in buttons:
+        expect_inside(box_of(button), box_of(dialog))
+    assert dialog.evaluate(IS_COVERED_BY_THE_FOOTER)
+
+    dialog.evaluate("element => element.scrollTop = element.scrollHeight")
+
+    for button in buttons:
+        expect_inside(box_of(button), box_of(dialog))
+    assert box_of(message)["y"] + box_of(message)["height"] <= box_of(footer)["y"]
+
+    buttons[0].focus()
+    for control in [dialog.locator("ul"), dialog.locator("select")]:
+        page.keyboard.press("Shift+Tab")
+        expect(control).to_be_focused()
+        expect_inside(box_of(control), box_of(dialog))
+        assert box_of(control)["y"] + box_of(control)["height"] <= box_of(footer)["y"]
+
+
+# A phone on its side, so low that the file list of a new folder begins under the buttons
+LANDSCAPE_PHONE = {"width": 568, "height": 320}
+
+
+def test_tab_brings_the_file_list_above_the_buttons_on_a_low_screen(sized_page, scrap_library):
+    scrap_library("Scrap low upload")
+    page = sized_page(viewport=LANDSCAPE_PHONE, has_touch=True)
+    open_folder(page, "Scrap low upload")
+    with page.expect_file_chooser() as chooser:
+        page.locator("header").get_by_role("button", name="Upload").click()
+    chooser.value.set_files([{"name": letter * 126 + ".stl", "mimeType": "model/stl",
+                              "buffer": TRIANGLE_STL.encode()} for letter in "ЩШ"])
+    dialog = page.get_by_role("dialog")
+    dialog.get_by_label("Upload to").select_option(value="")
+    dialog.get_by_role("button", name="Upload", exact=True).click()
+    expect(dialog.get_by_role("alert")).not_to_be_empty()
+    dialog.locator("input").focus()
+    dialog.evaluate("element => element.scrollTop = 0")
+
+    page.keyboard.press("Tab")
+
+    file_list = dialog.locator("ul")
+    expect(file_list).to_be_focused()
+    assert box_of(file_list)["y"] + box_of(file_list)["height"] <= box_of(dialog.locator(".welcome-foot"))["y"]
+
+
+def test_each_refused_long_name_begins_on_its_own_line(sized_page, scrap_library):
+    scrap_library("Scrap long uploads")
+    page = sized_page(viewport=PHONE)
+    open_folder(page, "Scrap long uploads")
+
+    dialog = upload_from_the_header(page, UNBROKEN_NAME, SECOND_UNBROKEN_NAME)
+
+    message = dialog.get_by_role("alert")
+    expect(message).to_contain_text(refused(SECOND_UNBROKEN_NAME))
+    # Compared exactly, because expect() treats a line break like a space
+    assert message.inner_text() == f"{refused(UNBROKEN_NAME)}\n{refused(SECOND_UNBROKEN_NAME)}"
+    assert sideways_overflow(dialog) <= 0
+
+
+def test_the_message_after_a_partly_successful_upload_is_inside_the_screen(sized_page, scrap_library):
+    scrap_library("Scrap part upload")
+    page = sized_page(viewport=PHONE)
+    open_folder(page, "Scrap part upload")
+
+    upload_from_the_header(page, UNBROKEN_NAME, "short.stl")
+
+    message = page.locator("#toasts").get_by_text(refused(UNBROKEN_NAME))
+    expect(message).to_be_visible()
+    expect(page.get_by_role("dialog")).to_have_count(0)
+    screen = {"x": 0, "y": 0, **PHONE}
+    expect_inside(box_of(message), screen)
+    expect_inside(box_of(message.locator("xpath=..")), screen)
+    assert sideways_overflow(message.locator("xpath=..")) <= 0
+
+
+def test_the_link_of_a_long_message_is_not_broken_inside_a_word(sized_page, scrap_library):
+    scrap_library("Scrap link target")
+    scrap_library("Scrap link source", LONG_NAME)
+    page = sized_page(viewport=PHONE)
+    open_folder(page, "Scrap link source")
+    choose_action(page, LONG_NAME, "Move")
+    dialog = page.get_by_role("dialog")
+    dialog.get_by_label("Move to").select_option(label="Scrap link target")
+
+    dialog.get_by_role("button", name="Move", exact=True).click()
+
+    link = page.locator("#toasts").get_by_role("link")
+    expect(link).to_be_visible()
+    assert link.evaluate(WORDS_BROKEN_IN_TWO) == []
